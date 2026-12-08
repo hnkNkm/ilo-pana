@@ -35,6 +35,11 @@ type Client struct {
 	// process's os.Stdout / os.Stderr.
 	Stdout io.Writer
 	Stderr io.Writer
+
+	// OnResult, when set, is called by Execute/ExecuteContext with the
+	// result of a request that completed (any HTTP status), before anything
+	// is printed. It is not called when the request failed.
+	OnResult func(*Result)
 }
 
 // New creates a new HTTP client with the specified configuration
@@ -170,6 +175,9 @@ func (c *Client) ExecuteContext(ctx context.Context) error {
 	}
 	if err != nil {
 		return err
+	}
+	if c.OnResult != nil {
+		c.OnResult(result)
 	}
 
 	if c.config.Include {
