@@ -191,8 +191,38 @@ describe('toRequestInput', () => {
 			sessionNew: true,
 			variables: { T: 'v' },
 			environment: 'dev',
+			insecure: false,
+			noFollow: false,
+			maxRedirects: 10,
 			assertions: [{ name: 'ok', kind: 'status_equals', target: '200', expected: undefined }],
 		});
+	});
+
+	it('sends the transport options and keeps them in drafts', () => {
+		const r = new RequestState();
+		r.insecure = true;
+		r.followRedirects = false;
+		r.maxRedirects = 5;
+		expect(r.toRequestInput()).toMatchObject({ insecure: true, noFollow: true, maxRedirects: 5 });
+		expect(r.snapshot().transport).toEqual({ insecure: true, followRedirects: false, maxRedirects: 5 });
+
+		r.maxRedirects = null; // an empty number field
+		expect(r.toRequestInput().maxRedirects).toBe(10);
+		r.maxRedirects = 999;
+		expect(r.toRequestInput().maxRedirects).toBe(50);
+
+		const other = new RequestState();
+		other.apply(r.snapshot());
+		expect(other).toMatchObject({ insecure: true, followRedirects: false, maxRedirects: 50 });
+		other.apply(emptyDraft());
+		expect(other).toMatchObject({ insecure: false, followRedirects: true, maxRedirects: 10 });
+	});
+
+	it('changing a transport option makes the request dirty', () => {
+		const r = new RequestState();
+		expect(r.isDirty).toBe(false);
+		r.insecure = true;
+		expect(r.isDirty).toBe(true);
 	});
 
 	it('clamps the timeout and never sends a body for HEAD', () => {

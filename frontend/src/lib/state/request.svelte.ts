@@ -13,7 +13,9 @@ import {
 import {
 	bodyWarning,
 	buildRequestHeaders,
+	clampMaxRedirects,
 	clampTimeoutSec,
+	MAX_REDIRECTS_DEFAULT,
 	requestPayload,
 	sendBlockedReason,
 } from '../request-rules';
@@ -56,6 +58,11 @@ export class RequestState {
 	/** Bound to a number input, so it can be null/out of range while typing; see effectiveTimeout. */
 	timeoutSec = $state<number | null>(30);
 	sessionName = $state('');
+	/** "Verify TLS" off: certificates are not checked. */
+	insecure = $state(false);
+	followRedirects = $state(true);
+	/** Bound to a number input, so it can be null/out of range while typing; see effectiveMaxRedirects. */
+	maxRedirects = $state<number | null>(MAX_REDIRECTS_DEFAULT);
 	/** "New session" resets the stored session; it is never part of a draft and applies to one send. */
 	sessionNew = $state(false);
 	/** Selected environment name ('' = none). */
@@ -69,6 +76,7 @@ export class RequestState {
 	assertionRules = $state<AssertionRuleRow[]>([]);
 
 	effectiveTimeout = $derived(clampTimeoutSec(this.timeoutSec));
+	effectiveMaxRedirects = $derived(clampMaxRedirects(this.maxRedirects));
 	/** What is actually sent: HEAD never carries a body. */
 	sentPayload = $derived(
 		requestPayload(this.method, { body: this.body, bodyFormat: this.bodyFormat, formFields: this.formFields })
@@ -180,6 +188,7 @@ export class RequestState {
 			sessionName: this.sessionName,
 			auth: { type: this.authType, username: this.authType === 'basic' ? this.authUsername : '' },
 			environment: this.environment,
+			transport: { insecure: this.insecure, followRedirects: this.followRedirects, maxRedirects: this.effectiveMaxRedirects },
 			assertions: this.assertionRules.map((r) => ({
 				name: r.name ?? '',
 				kind: r.kind,
@@ -209,6 +218,9 @@ export class RequestState {
 		this.variables = draft.variables.map((v) => ({ id: newRowId(), key: v.key, value: v.value }));
 		this.timeoutSec = draft.timeoutSec;
 		this.sessionName = draft.sessionName;
+		this.insecure = draft.transport.insecure;
+		this.followRedirects = draft.transport.followRedirects;
+		this.maxRedirects = draft.transport.maxRedirects;
 		// Credentials belong to the request they were typed for: never carry
 		// them over. Secrets are not persisted, so they must be re-entered.
 		this.authType = draft.auth.type;
@@ -260,6 +272,9 @@ export class RequestState {
 				this.variables.filter((v) => v.key?.trim()).map((v) => [v.key.trim(), v.value ?? ''])
 			),
 			environment: this.environment,
+			insecure: this.insecure,
+			noFollow: !this.followRedirects,
+			maxRedirects: this.effectiveMaxRedirects,
 			assertions: this.assertionRules.map((r) => ({ name: r.name, kind: r.kind, target: r.target, expected: r.expected })),
 		};
 	}

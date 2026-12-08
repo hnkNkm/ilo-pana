@@ -59,6 +59,12 @@ export interface SendRequestInput {
 	sessionNew: boolean;
 	variables: Record<string, string>;
 	environment: string;
+	/** Skip TLS certificate verification. */
+	insecure: boolean;
+	/** Return the first redirect response instead of following it. */
+	noFollow: boolean;
+	/** Redirect limit (1..50) when following. */
+	maxRedirects: number;
 	/** Identifies the request so it can be cancelled with cancelRequest. */
 	requestId?: string;
 	/** Response assertions, evaluated by the backend in the same round trip. */
@@ -102,6 +108,9 @@ export function toRequestParams(input: SendRequestInput): service.RequestParams 
 		sessionNew: input.sessionNew,
 		variables: input.variables,
 		environment: input.environment,
+		insecure: input.insecure,
+		noFollow: input.noFollow,
+		maxRedirects: input.maxRedirects,
 		requestId: input.requestId ?? '',
 		assertions: (input.assertions ?? []).map((r) => newAssertionRule(r)),
 	});

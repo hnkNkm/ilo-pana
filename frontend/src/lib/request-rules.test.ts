@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { draftHasBody, bodyWarning, buildRequestHeaders, clampTimeoutSec, requestPayload, sendBlockedReason, type PayloadFormField } from './request-rules';
+import { draftHasBody, bodyWarning, buildRequestHeaders, clampMaxRedirects, clampTimeoutSec, requestPayload, sendBlockedReason, type PayloadFormField } from './request-rules';
+
+describe('clampMaxRedirects', () => {
+	it('keeps whole numbers in 1..50 and replaces unusable input with the default', () => {
+		expect(clampMaxRedirects(5)).toBe(5);
+		expect(clampMaxRedirects(0)).toBe(1);
+		expect(clampMaxRedirects(-3)).toBe(1);
+		expect(clampMaxRedirects(500)).toBe(50);
+		expect(clampMaxRedirects(2.6)).toBe(3);
+		expect(clampMaxRedirects(null)).toBe(10);
+		expect(clampMaxRedirects(NaN)).toBe(10);
+	});
+});
 
 describe('clampTimeoutSec', () => {
 	it('passes valid values through', () => {

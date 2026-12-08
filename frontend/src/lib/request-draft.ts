@@ -18,14 +18,15 @@
 //   - Collections: headers are kept as-is because saving them is
 //     intentional.
 
-import { clampTimeoutSec } from './request-rules';
+import { clampMaxRedirects, clampTimeoutSec, MAX_REDIRECTS_DEFAULT } from './request-rules';
 import { isSensitiveHeader } from './sensitive-headers';
 
-// Version 2 added `auth`. Older entries (v1, or unversioned) load with
-// auth = none; deserializeDraft always returns the current version.
+// Version 2 added `auth`, version 3 the transport options. Older entries load
+// with auth = none and default transport options; deserializeDraft always
+// returns the current version.
 // `sessionNew` is deliberately not part of a draft: "new session" resets the
 // stored session, so it must never be replayed from history or collections.
-export const DRAFT_VERSION = 2;
+export const DRAFT_VERSION = 3;
 
 export type DraftBodyFormat = 'raw' | 'form-data' | 'urlencoded';
 
@@ -63,6 +64,15 @@ export interface DraftAuth {
 	username: string;
 }
 
+/** Per-request connection options. */
+export interface DraftTransport {
+	/** True skips TLS certificate verification (the "Verify TLS" option off). */
+	insecure: boolean;
+	followRedirects: boolean;
+	/** Redirect limit while following, 1..50. */
+	maxRedirects: number;
+}
+
 export interface RequestDraft {
 	version: typeof DRAFT_VERSION;
 	method: string;
@@ -78,11 +88,17 @@ export interface RequestDraft {
 	auth: DraftAuth;
 	environment: string;
 	assertions: DraftAssertion[];
+	transport: DraftTransport;
 }
 
 /** Returns a copy of headers with sensitive values blanked out. */
 export function maskSensitiveHeaders(headers: DraftHeader[]): DraftHeader[] {
 	return headers.map((h) => (isSensitiveHeader(h.key) ? { key: h.key, value: '' } : h));
+}
+
+/** Verified TLS, redirects followed up to the default limit. */
+export function defaultTransport(): DraftTransport {
+	return { insecure: false, followRedirects: true, maxRedirects: MAX_REDIRECTS_DEFAULT };
 }
 
 /** A blank draft with defaults matching a fresh editor state. */
@@ -101,6 +117,7 @@ export function emptyDraft(): RequestDraft {
 		auth: { type: 'none', username: '' },
 		environment: '',
 		assertions: [],
+		transport: defaultTransport(),
 	};
 }
 
@@ -142,6 +159,14 @@ export function draftFromUnknown(data: unknown): RequestDraft | null {
 		if (auth.type === 'basic' || auth.type === 'bearer') {
 			draft.auth = { type: auth.type, username: auth.type === 'basic' && typeof auth.username === 'string' ? auth.username : '' };
 		}
+	}
+	if (typeof src.transport === 'object' && src.transport !== null) {
+		const t = src.transport as Record<string, unknown>;
+		draft.transport = {
+			insecure: t.insecure === true,
+			followRedirects: t.followRedirects !== false,
+			maxRedirects: typeof t.maxRedirects === 'number' ? clampMaxRedirects(t.maxRedirects) : MAX_REDIRECTS_DEFAULT,
+		};
 	}
 	if (typeof src.environment === 'string') draft.environment = src.environment;
 	if (Array.isArray(src.headers)) {
@@ -207,6 +232,10 @@ export interface SavedRequestLike {
 	environment?: string;
 	assertions?: Array<{ name?: string; kind: string; target?: string; expected?: string }>;
 	auth?: { type: string; username?: string };
+	insecure?: boolean;
+	noFollow?: boolean;
+	/** 0 or absent = the default limit. */
+	maxRedirects?: number;
 }
 
 /** Builds a draft from a collection entry, filling defaults for gaps (older entries lack the newer fields). */
@@ -245,6 +274,11 @@ export function fromSavedRequest(req: SavedRequestLike): RequestDraft {
 			expected: a.expected ?? '',
 		}));
 	}
+	draft.transport = {
+		insecure: req.insecure === true,
+		followRedirects: req.noFollow !== true,
+		maxRedirects: req.maxRedirects ? clampMaxRedirects(req.maxRedirects) : MAX_REDIRECTS_DEFAULT,
+	};
 	if (req.auth && (req.auth.type === 'basic' || req.auth.type === 'bearer')) {
 		draft.auth = { type: req.auth.type, username: req.auth.type === 'basic' ? (req.auth.username ?? '') : '' };
 	}
@@ -322,6 +356,10 @@ export function toSavedRequest(name: string, draft: RequestDraft): SavedRequestL
 	if (draft.auth.type !== 'none') {
 		saved.auth = { type: draft.auth.type, username: draft.auth.type === 'basic' ? draft.auth.username : '' };
 	}
+	// Transport options are saved only when they differ from the defaults.
+	if (draft.transport.insecure) saved.insecure = true;
+	if (!draft.transport.followRedirects) saved.noFollow = true;
+	if (draft.transport.maxRedirects !== MAX_REDIRECTS_DEFAULT) saved.maxRedirects = draft.transport.maxRedirects;
 	return saved;
 }
 

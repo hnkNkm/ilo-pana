@@ -141,6 +141,9 @@ export namespace collection {
 	    environment?: string;
 	    assertions?: SavedAssertion[];
 	    auth?: SavedAuth;
+	    insecure?: boolean;
+	    noFollow?: boolean;
+	    maxRedirects?: number;
 	    // Go type: time
 	    created: any;
 	    // Go type: time
@@ -165,6 +168,9 @@ export namespace collection {
 	        this.environment = source["environment"];
 	        this.assertions = this.convertValues(source["assertions"], SavedAssertion);
 	        this.auth = this.convertValues(source["auth"], SavedAuth);
+	        this.insecure = source["insecure"];
+	        this.noFollow = source["noFollow"];
+	        this.maxRedirects = source["maxRedirects"];
 	        this.created = this.convertValues(source["created"], null);
 	        this.updated = this.convertValues(source["updated"], null);
 	    }
@@ -668,6 +674,9 @@ export namespace service {
 	    environment: string;
 	    requestId: string;
 	    assertions: assertion.Rule[];
+	    insecure: boolean;
+	    noFollow: boolean;
+	    maxRedirects: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new RequestParams(source);
@@ -688,6 +697,9 @@ export namespace service {
 	        this.environment = source["environment"];
 	        this.requestId = source["requestId"];
 	        this.assertions = this.convertValues(source["assertions"], assertion.Rule);
+	        this.insecure = source["insecure"];
+	        this.noFollow = source["noFollow"];
+	        this.maxRedirects = source["maxRedirects"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

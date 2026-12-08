@@ -7,6 +7,16 @@ export const TIMEOUT_DEFAULT_SEC = 30;
 export const TIMEOUT_MIN_SEC = 1;
 export const TIMEOUT_MAX_SEC = 300;
 
+export const MAX_REDIRECTS_DEFAULT = 10;
+export const MAX_REDIRECTS_MIN = 1;
+export const MAX_REDIRECTS_MAX = 50;
+
+/** The redirect limit that will actually be sent: a whole number in [1, 50], the default for unusable input. */
+export function clampMaxRedirects(value: number | null | undefined): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) return MAX_REDIRECTS_DEFAULT;
+	return Math.min(MAX_REDIRECTS_MAX, Math.max(MAX_REDIRECTS_MIN, Math.round(value)));
+}
+
 /**
  * The timeout that will actually be sent. A number input can yield null/NaN
  * (empty field) or out-of-range values; the default replaces unusable input

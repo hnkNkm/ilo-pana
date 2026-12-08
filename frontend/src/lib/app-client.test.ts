@@ -14,6 +14,9 @@ function input(over: Partial<SendRequestInput> = {}): SendRequestInput {
 		sessionNew: true,
 		variables: { V: 'v' },
 		environment: 'dev',
+		insecure: false,
+		noFollow: false,
+		maxRedirects: 10,
 		...over,
 	};
 }

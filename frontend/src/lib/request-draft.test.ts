@@ -33,6 +33,7 @@ function fullDraft(): RequestDraft {
 		auth: { type: 'basic', username: 'alice' },
 		environment: 'staging',
 		assertions: [{ name: '', kind: 'status_equals', target: '200', expected: '' }],
+		transport: { insecure: true, followRedirects: false, maxRedirects: 3 },
 	};
 }
 
@@ -61,7 +62,16 @@ describe('request-draft round-trip', () => {
 		expect(restored!.formFields).toEqual([]);
 		expect(restored!.timeoutSec).toBe(30);
 		expect(restored!.auth).toEqual({ type: 'none', username: '' });
+		expect(restored!.transport).toEqual({ insecure: false, followRedirects: true, maxRedirects: 10 });
 		expect(restored!.version).toBe(DRAFT_VERSION);
+	});
+
+	it('a draft without transport options verifies TLS and follows redirects; bad values are sanitised', () => {
+		const v2 = deserializeDraft(JSON.stringify({ version: 2, method: 'GET', url: 'https://a.example' }))!;
+		expect(v2.transport).toEqual({ insecure: false, followRedirects: true, maxRedirects: 10 });
+		const odd = deserializeDraft(JSON.stringify({ transport: { insecure: 'yes', followRedirects: 0, maxRedirects: 9999 } }))!;
+		// only an explicit `true` turns verification off; only an explicit `false` stops following
+		expect(odd.transport).toEqual({ insecure: false, followRedirects: true, maxRedirects: 50 });
 	});
 
 	it('loads v1 drafts (no auth) as auth = none and never restores sessionNew', () => {
@@ -141,6 +151,17 @@ describe('collection conversion', () => {
 		});
 		expect(saved.variables).toEqual({ TOKEN: 'secret' });
 		expect(saved.body).toBe('{"name":"rex"}');
+	});
+
+	it('saves transport options only when they differ from the defaults', () => {
+		const saved = toSavedRequest('x', fullDraft());
+		expect(saved).toMatchObject({ insecure: true, noFollow: true, maxRedirects: 3 });
+		const plain = toSavedRequest('x', { ...fullDraft(), transport: { insecure: false, followRedirects: true, maxRedirects: 10 } });
+		expect('insecure' in plain || 'noFollow' in plain || 'maxRedirects' in plain).toBe(false);
+		expect(fromSavedRequest(saved).transport).toEqual({ insecure: true, followRedirects: false, maxRedirects: 3 });
+		// older entries and entries without the options verify TLS and follow redirects
+		expect(fromSavedRequest({ method: 'GET', url: 'u' }).transport).toEqual({ insecure: false, followRedirects: true, maxRedirects: 10 });
+		expect(fromSavedRequest({ method: 'GET', url: 'u', maxRedirects: 500 }).transport.maxRedirects).toBe(50);
 	});
 
 	it('fromSavedRequest fills gaps with defaults', () => {
