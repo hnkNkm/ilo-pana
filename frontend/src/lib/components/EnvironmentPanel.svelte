@@ -4,8 +4,9 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
-	import { Trash2 } from '@lucide/svelte/icons';
 	import { extractErrorMessage } from '$lib/format';
+	import KeyValueTable from '$lib/components/KeyValueTable.svelte';
+	import { ensureRowIds, type KeyValueRow } from '$lib/rows';
 	import { deleteEnvironment, getEnvironment, saveEnvironment } from '$lib/app-client';
 
 	let {
@@ -21,21 +22,9 @@
 	}>();
 
 	let envName = $state('');
-	let envVars = $state<Array<{ id: string; key: string; value: string }>>([]);
+	let envVars = $state<KeyValueRow[]>([]);
 	let envError = $state('');
 	let envMessage = $state('');
-
-	function newRowId(): string {
-		return crypto.randomUUID();
-	}
-
-	function ensureRowIds<T extends object>(rows: T[]): Array<T & { id: string }> {
-		for (const row of rows) {
-			const r = row as T & { id?: string };
-			if (!r.id) r.id = newRowId();
-		}
-		return rows as Array<T & { id: string }>;
-	}
 
 	async function loadEnvironmentForEdit(name: string) {
 		envError = '';
@@ -86,21 +75,6 @@
 			envError = extractErrorMessage(e);
 		}
 	}
-
-	function addEnvVar() {
-		envVars = [...envVars, { id: newRowId(), key: '', value: '' }];
-	}
-
-	function removeEnvVar(id: string) {
-		envVars = envVars.filter((v) => v.id !== id);
-	}
-
-	function updateEnvVar(id: string, field: 'key' | 'value', value: string) {
-		const v = envVars.find((row) => row.id === id);
-		if (!v) return;
-		v[field] = value;
-		envVars = envVars;
-	}
 </script>
 
 <Card class="shadow-lg border-slate-200 dark:border-slate-800">
@@ -136,30 +110,15 @@
 					</Button>
 				{/if}
 			</div>
-			<div class="space-y-2">
-				{#each envVars as v (v.id)}
-					<div class="flex gap-2 items-center">
-						<Input
-							placeholder="Variable name"
-							value={v.key}
-							oninput={(e) => updateEnvVar(v.id, 'key', e.currentTarget.value)}
-							class="flex-1 font-mono"
-						/>
-						<Input
-							placeholder={'Value ({{NAME}} is replaced with this)'}
-							value={v.value}
-							oninput={(e) => updateEnvVar(v.id, 'value', e.currentTarget.value)}
-							class="flex-1 font-mono"
-						/>
-						<Button variant="outline" size="icon" onclick={() => removeEnvVar(v.id)} title="Remove variable">
-							<Trash2 class="h-4 w-4" />
-						</Button>
-					</div>
-				{/each}
-			</div>
-			<Button variant="ghost" size="sm" class="text-xs" onclick={addEnvVar}>
-				+ Add variable
-			</Button>
+			<KeyValueTable
+				bind:rows={envVars}
+				keyPlaceholder="Variable name"
+				valuePlaceholder={'Value ({{NAME}} is replaced with this)'}
+				addLabel="Add variable"
+				rowLabel="variable"
+				compact
+				mono
+			/>
 			{#if envError}
 				<p class="text-xs text-red-600 dark:text-red-400">{envError}</p>
 			{/if}
