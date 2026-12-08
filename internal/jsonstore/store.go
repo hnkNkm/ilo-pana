@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // ErrNotFound is the sentinel error for missing stored objects. Wrap it with
@@ -53,19 +54,58 @@ func (s *Store[T]) Load(name string) (*T, error) {
 	return &obj, nil
 }
 
-// Save writes obj under name atomically (temp file + rename). Files are
-// created with 0600 and the directory with 0700.
+// Save writes obj under name atomically (unique temp file in the same
+// directory + fsync + rename). Files are created with 0600 and the directory
+// with 0700. Writers to the same directory are serialized process-wide.
 func (s *Store[T]) Save(name string, obj *T) error {
+	unlock := s.lock()
+	defer unlock()
+	return s.write(name, obj)
+}
+
+// Update performs a serialized read-modify-write of the object stored under
+// name. fn receives the current object, or nil when none exists yet, and
+// returns the object to store. Returning a nil object leaves the store
+// untouched; returning an error aborts without writing. A stored file that
+// cannot be decoded is reported as an error rather than treated as missing.
+//
+// The lock is held process-wide per directory, so concurrent Updates through
+// separate Store instances on the same directory never lose each other's
+// changes. fn must not call back into the store.
+func (s *Store[T]) Update(name string, fn func(*T) (*T, error)) error {
+	unlock := s.lock()
+	defer unlock()
+
+	cur, err := s.Load(name)
+	if err != nil {
+		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		cur = nil
+	}
+	next, err := fn(cur)
+	if err != nil {
+		return err
+	}
+	if next == nil {
+		return nil
+	}
+	return s.write(name, next)
+}
+
+// write encodes obj to a unique temp file next to the target and renames it
+// into place. The caller must hold the directory lock.
+func (s *Store[T]) write(name string, obj *T) error {
 	if err := s.ensureDir(); err != nil {
 		return err
 	}
 
 	filename := s.path(name)
-	tmpFile := filename + ".tmp"
-	file, err := os.OpenFile(tmpFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	file, err := os.CreateTemp(s.dir, "."+filepath.Base(filename)+".*.tmp")
 	if err != nil {
 		return fmt.Errorf("failed to create %s file: %w", s.kind, err)
 	}
+	tmpFile := file.Name()
 
 	encoder := json.NewEncoder(file)
 	encoder.SetIndent("", "  ")
@@ -73,6 +113,11 @@ func (s *Store[T]) Save(name string, obj *T) error {
 		file.Close()
 		os.Remove(tmpFile)
 		return fmt.Errorf("failed to encode %s: %w", s.kind, err)
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		os.Remove(tmpFile)
+		return fmt.Errorf("failed to sync %s file: %w", s.kind, err)
 	}
 	if err := file.Close(); err != nil {
 		os.Remove(tmpFile)
@@ -86,9 +131,30 @@ func (s *Store[T]) Save(name string, obj *T) error {
 	return nil
 }
 
+// dirLocks holds one mutex per absolute store directory. Mutexes are never
+// removed: the set of store directories in a process is tiny and fixed.
+var dirLocks sync.Map // absolute dir -> *sync.Mutex
+
+// lock acquires the process-wide mutex for the store directory and returns
+// its release function. Keying by directory (not by Store instance) makes
+// every Store and FileStorage that points at the same directory share it.
+func (s *Store[T]) lock() func() {
+	key := s.dir
+	if abs, err := filepath.Abs(s.dir); err == nil {
+		key = abs
+	}
+	mu, _ := dirLocks.LoadOrStore(key, new(sync.Mutex))
+	m := mu.(*sync.Mutex)
+	m.Lock()
+	return m.Unlock
+}
+
 // Delete removes the file stored under name. It wraps ErrNotFound when the
 // file does not exist.
 func (s *Store[T]) Delete(name string) error {
+	unlock := s.lock()
+	defer unlock()
+
 	filename := s.path(name)
 	if err := os.Remove(filename); err != nil {
 		if os.IsNotExist(err) {
@@ -101,12 +167,11 @@ func (s *Store[T]) Delete(name string) error {
 
 // List returns the base names of all stored objects, in directory order.
 func (s *Store[T]) List() ([]string, error) {
-	if err := s.ensureDir(); err != nil {
-		return nil, err
-	}
-
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return []string{}, nil
+		}
 		return nil, fmt.Errorf("failed to list %ss: %w", s.kind, err)
 	}
 
