@@ -1,6 +1,8 @@
 package env
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -171,20 +173,6 @@ PORT=8080 # Default port
 	}
 }
 
-func TestLoader_LoadNonExistent(t *testing.T) {
-	loader := NewLoader()
-	// Should not error on non-existent file
-	err := loader.Load("/non/existent/file.env")
-	if err != nil {
-		t.Errorf("Load() with non-existent file should return nil, got %v", err)
-	}
-
-	// Variables should be empty
-	if len(loader.GetVariables()) != 0 {
-		t.Errorf("Expected no variables, got %v", loader.GetVariables())
-	}
-}
-
 func TestLoader_Merge(t *testing.T) {
 	loader := NewLoader()
 
@@ -267,44 +255,28 @@ func TestIsValidEnvName(t *testing.T) {
 	}
 }
 
-func TestLoadMultiple(t *testing.T) {
-	tmpDir := t.TempDir()
+func TestLoader_LoadMissingFileIsAnError(t *testing.T) {
+	loader := NewLoader()
+	err := loader.Load(filepath.Join(t.TempDir(), "nope.env"))
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Load(missing) error = %v, want one wrapping fs.ErrNotExist", err)
+	}
+}
 
-	// Create first env file
-	env1 := filepath.Join(tmpDir, ".env")
-	content1 := `KEY1=value1
-KEY2=original`
-	os.WriteFile(env1, []byte(content1), 0644)
-
-	// Create second env file
-	env2 := filepath.Join(tmpDir, ".env.local")
-	content2 := `KEY2=overridden
-KEY3=value3`
-	os.WriteFile(env2, []byte(content2), 0644)
-
-	// Load both files
-	vars, err := LoadMultiple(env1, env2)
-	if err != nil {
-		t.Fatalf("LoadMultiple() error = %v", err)
+func TestLoader_LoadDefaultIgnoresMissingFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	loader := NewLoader()
+	if err := loader.LoadDefault(); err != nil {
+		t.Fatalf("LoadDefault() without ./.env error = %v, want nil", err)
 	}
 
-	expected := map[string]string{
-		"KEY1": "value1",
-		"KEY2": "overridden", // Should be overridden by second file
-		"KEY3": "value3",
+	if err := os.WriteFile(".env", []byte("A=1\n"), 0600); err != nil {
+		t.Fatal(err)
 	}
-
-	if !reflect.DeepEqual(vars, expected) {
-		t.Errorf("LoadMultiple() = %v, want %v", vars, expected)
+	if err := loader.LoadDefault(); err != nil {
+		t.Fatalf("LoadDefault() error = %v", err)
 	}
-
-	// Test with non-existent file (should not error)
-	vars, err = LoadMultiple(env1, "/non/existent.env", env2)
-	if err != nil {
-		t.Fatalf("LoadMultiple() with non-existent file error = %v", err)
-	}
-
-	if !reflect.DeepEqual(vars, expected) {
-		t.Errorf("LoadMultiple() with non-existent = %v, want %v", vars, expected)
+	if got := loader.GetVariables()["A"]; got != "1" {
+		t.Errorf("A = %q, want 1", got)
 	}
 }

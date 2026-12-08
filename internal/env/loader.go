@@ -3,7 +3,9 @@ package env
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +23,8 @@ func NewLoader() *Loader {
 	}
 }
 
-// Load reads and parses an environment file
+// Load reads and parses an environment file. A missing file is an error that
+// wraps fs.ErrNotExist (use LoadDefault for the optional ./.env).
 func (l *Loader) Load(filename string) error {
 	// Expand ~ to home directory if needed
 	if strings.HasPrefix(filename, "~/") {
@@ -34,10 +37,6 @@ func (l *Loader) Load(filename string) error {
 
 	file, err := os.Open(filename)
 	if err != nil {
-		// It's okay if .env file doesn't exist
-		if os.IsNotExist(err) {
-			return nil
-		}
 		return fmt.Errorf("failed to open env file: %w", err)
 	}
 	defer file.Close()
@@ -72,9 +71,13 @@ func (l *Loader) Load(filename string) error {
 	return nil
 }
 
-// LoadDefault attempts to load .env from the current directory
+// LoadDefault loads .env from the current directory. The file is optional:
+// a missing one is not an error.
 func (l *Loader) LoadDefault() error {
-	return l.Load(".env")
+	if err := l.Load(".env"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // GetVariables returns all loaded variables
@@ -190,20 +193,4 @@ func isValidEnvName(name string) bool {
 	}
 
 	return true
-}
-
-// LoadMultiple loads variables from multiple files in order
-func LoadMultiple(filenames ...string) (map[string]string, error) {
-	loader := NewLoader()
-
-	for _, filename := range filenames {
-		if err := loader.Load(filename); err != nil {
-			// Skip if file doesn't exist
-			if !os.IsNotExist(err) {
-				return nil, fmt.Errorf("failed to load %s: %w", filename, err)
-			}
-		}
-	}
-
-	return loader.GetVariables(), nil
 }
