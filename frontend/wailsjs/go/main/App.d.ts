@@ -6,6 +6,7 @@ import {service} from '../models';
 import {collection} from '../models';
 import {environment} from '../models';
 import {curl} from '../models';
+import {main} from '../models';
 
 export function CancelRequest(arg1:string):Promise<boolean>;
 
@@ -20,6 +21,8 @@ export function EvaluateAssertions(arg1:response.ResponseData,arg2:Array<asserti
 export function ExecuteRequest(arg1:service.RequestParams):Promise<response.ResponseData>;
 
 export function ExportCollection(arg1:string):Promise<string>;
+
+export function ExportCollectionToFile(arg1:string):Promise<string>;
 
 export function GenerateCurl(arg1:service.CurlParams):Promise<string>;
 
@@ -37,6 +40,10 @@ export function ListCollections():Promise<Array<string>>;
 
 export function ListEnvironments():Promise<Array<string>>;
 
+export function OpenImportFile(arg1:string):Promise<main.ImportedFile>;
+
 export function SaveEnvironment(arg1:string,arg2:Record<string, string>):Promise<void>;
 
 export function SaveRequest(arg1:string,arg2:collection.SavedRequest):Promise<void>;
+
+export function SaveResponseToFile(arg1:string,arg2:string):Promise<string>;

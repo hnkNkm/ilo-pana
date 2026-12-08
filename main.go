@@ -34,7 +34,10 @@ func main() {
 		BackgroundColour: &options.RGBA{R: 255, G: 255, B: 255, A: 255},
 		Mac:              &mac.Options{Appearance: mac.DefaultAppearance},
 		Windows:          &windows.Options{Theme: windows.SystemDefault},
-		OnStartup:        app.startup,
+		// Dropped files are read by the page itself (HTML5 File API), so no file
+		// path ever reaches Go from the drop event and nothing path-based is bound.
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: false, DisableWebViewDrop: false},
+		OnStartup:   app.startup,
 		Bind: []interface{}{
 			app,
 		},

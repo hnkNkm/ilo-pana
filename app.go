@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/collection"
@@ -9,6 +11,8 @@ import (
 	"ilo-pana/internal/environment"
 	"ilo-pana/internal/response"
 	"ilo-pana/internal/service"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // App is a thin Wails facade over the service layer (internal/service).
@@ -139,4 +143,69 @@ func (a *App) ImportCurl(command string) (*curl.Request, error) {
 		return nil, err
 	}
 	return &req, nil
+}
+
+// errNoDialogs is returned when a native dialog is requested before the
+// Wails runtime context exists.
+var errNoDialogs = errors.New("native dialogs are not available")
+
+// SaveResponseToFile asks where to save a response body and writes it there.
+// It returns the chosen path, or "" when the user cancelled.
+func (a *App) SaveResponseToFile(body, suggestedName string) (string, error) {
+	return a.saveToFile("Save response", suggestedFileName(suggestedName, "response.txt"), []byte(body))
+}
+
+// ExportCollectionToFile asks where to save a collection as JSON and writes
+// it there. It returns the chosen path, or "" when the user cancelled.
+func (a *App) ExportCollectionToFile(name string) (string, error) {
+	data, err := a.collections.Export(name)
+	if err != nil {
+		return "", err
+	}
+	return a.saveToFile("Export collection", suggestedFileName(name+".json", "collection.json"), []byte(data))
+}
+
+// OpenImportFile asks the user to pick a file to import. kind is
+// "collection", "openapi" or "curl". It returns nil when the user cancelled.
+// The path comes only from the native dialog, never from the frontend.
+func (a *App) OpenImportFile(kind string) (*ImportedFile, error) {
+	k, ok := importKinds[kind]
+	if !ok {
+		return nil, fmt.Errorf("unknown import kind %q", kind)
+	}
+	if a.ctx == nil {
+		return nil, errNoDialogs
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:   k.title,
+		Filters: []runtime.FileFilter{{DisplayName: k.filterName, Pattern: k.pattern()}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if path == "" {
+		return nil, nil
+	}
+	return readImportFile(path, k)
+}
+
+func (a *App) saveToFile(title, defaultName string, data []byte) (string, error) {
+	if a.ctx == nil {
+		return "", errNoDialogs
+	}
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           title,
+		DefaultFilename: defaultName,
+		Filters:         saveFilters(defaultName),
+	})
+	if err != nil {
+		return "", err
+	}
+	if path == "" {
+		return "", nil
+	}
+	if err := writeUserFile(path, data); err != nil {
+		return "", err
+	}
+	return path, nil
 }

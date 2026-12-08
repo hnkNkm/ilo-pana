@@ -30,6 +30,10 @@ export function ExportCollection(arg1) {
   return window['go']['main']['App']['ExportCollection'](arg1);
 }
 
+export function ExportCollectionToFile(arg1) {
+  return window['go']['main']['App']['ExportCollectionToFile'](arg1);
+}
+
 export function GenerateCurl(arg1) {
   return window['go']['main']['App']['GenerateCurl'](arg1);
 }
@@ -62,10 +66,18 @@ export function ListEnvironments() {
   return window['go']['main']['App']['ListEnvironments']();
 }
 
+export function OpenImportFile(arg1) {
+  return window['go']['main']['App']['OpenImportFile'](arg1);
+}
+
 export function SaveEnvironment(arg1, arg2) {
   return window['go']['main']['App']['SaveEnvironment'](arg1, arg2);
 }
 
 export function SaveRequest(arg1, arg2) {
   return window['go']['main']['App']['SaveRequest'](arg1, arg2);
+}
+
+export function SaveResponseToFile(arg1, arg2) {
+  return window['go']['main']['App']['SaveResponseToFile'](arg1, arg2);
 }
