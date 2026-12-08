@@ -51,7 +51,8 @@ export interface SendRequestInput {
 	environment: string;
 }
 
-function toRequestParams(input: SendRequestInput): service.RequestParams {
+/** Maps the editor's request input to the Wails DTO. */
+export function toRequestParams(input: SendRequestInput): service.RequestParams {
 	const formFields = input.formFields
 		.filter((f) => f.key.trim())
 		.map(
@@ -89,8 +90,8 @@ export async function evaluateAssertions(result: ResponseData, rules: AssertionR
 }
 
 /** Builds an assertion rule DTO (used by the editor's rule rows). */
-export function newAssertionRule(partial: { kind: string; target?: string; expected?: string }): AssertionRule {
-	return new assertion.Rule({ kind: partial.kind, target: partial.target, expected: partial.expected });
+export function newAssertionRule(partial: { name?: string; kind: string; target?: string; expected?: string }): AssertionRule {
+	return new assertion.Rule({ name: partial.name, kind: partial.kind, target: partial.target, expected: partial.expected });
 }
 
 export async function generateCurl(method: string, url: string, headers: Record<string, string>, body: string): Promise<string> {

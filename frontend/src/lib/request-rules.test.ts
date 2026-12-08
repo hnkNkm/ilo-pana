@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bodyWarning, clampTimeoutSec, requestPayload, sendBlockedReason, type PayloadFormField } from './request-rules';
+import { bodyWarning, buildRequestHeaders, clampTimeoutSec, requestPayload, sendBlockedReason, type PayloadFormField } from './request-rules';
 
 describe('clampTimeoutSec', () => {
 	it('passes valid values through', () => {
@@ -73,5 +73,34 @@ describe('sendBlockedReason', () => {
 	it('ignores file fields when the body is not multipart or the method is HEAD', () => {
 		expect(sendBlockedReason('POST', { body: '', bodyFormat: 'urlencoded', formFields: [field()] })).toBe('');
 		expect(sendBlockedReason('HEAD', form([field()]))).toBe('');
+	});
+});
+
+describe('buildRequestHeaders', () => {
+	const none = { type: 'none' as const, username: '', password: '', token: '' };
+
+	it('keeps trimmed, named rows and skips blank names', () => {
+		expect(buildRequestHeaders([{ key: ' Accept ', value: 'a' }, { key: ' ', value: 'x' }], none)).toEqual({ Accept: 'a' });
+	});
+
+	it('basic auth overrides a manual Authorization header of any case', () => {
+		const rows = [{ key: 'authorization', value: 'manual' }, { key: 'X-Other', value: '1' }];
+		const h = buildRequestHeaders(rows, { ...none, type: 'basic', username: 'al', password: 'pw' });
+		expect(h).toEqual({ 'X-Other': '1', Authorization: `Basic ${btoa('al:pw')}` });
+	});
+
+	it('bearer auth overrides, UTF-8 basic credentials are encoded', () => {
+		expect(buildRequestHeaders([{ key: 'Authorization', value: 'manual' }], { ...none, type: 'bearer', token: 'tok' })).toEqual({
+			Authorization: 'Bearer tok',
+		});
+		const h = buildRequestHeaders([], { ...none, type: 'basic', username: 'é', password: '日' });
+		expect(h.Authorization).toBe('Basic w6k65pel');
+	});
+
+	it('leaves a manual Authorization header when auth is none or incomplete', () => {
+		const rows = [{ key: 'Authorization', value: 'manual' }];
+		expect(buildRequestHeaders(rows, none)).toEqual({ Authorization: 'manual' });
+		expect(buildRequestHeaders(rows, { ...none, type: 'bearer', token: '  ' })).toEqual({ Authorization: 'manual' });
+		expect(buildRequestHeaders(rows, { ...none, type: 'basic', username: ' ', password: 'x' })).toEqual({ Authorization: 'manual' });
 	});
 });

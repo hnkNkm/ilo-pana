@@ -1,6 +1,7 @@
 // Pure rules about what the editor may send. No DOM or Wails dependencies.
 
-import type { DraftBodyFormat } from './request-draft';
+import { btoaUtf8 } from './format';
+import type { DraftAuthType, DraftBodyFormat } from './request-draft';
 
 export const TIMEOUT_DEFAULT_SEC = 30;
 export const TIMEOUT_MIN_SEC = 1;
@@ -53,4 +54,40 @@ export function sendBlockedReason(method: string, payload: RequestPayload<Payloa
 	const missing = sent.formFields.filter((f) => f.key.trim() && f.type === 'file' && !f.fileReady).map((f) => f.key.trim());
 	if (!missing.length) return '';
 	return `Choose a file for ${missing.map((k) => `"${k}"`).join(', ')} before sending (files are not restored with saved requests).`;
+}
+
+export interface AuthCredentials {
+	type: DraftAuthType;
+	username: string;
+	password: string;
+	token: string;
+}
+
+/**
+ * Builds the header map to send. Rows with a blank name are skipped. When Auth
+ * is configured (basic with a username, or bearer with a token) it takes
+ * precedence over any manually entered Authorization header, whatever its case.
+ */
+export function buildRequestHeaders(
+	rows: ReadonlyArray<{ key: string; value: string }>,
+	auth: AuthCredentials
+): Record<string, string> {
+	const headers: Record<string, string> = {};
+	for (const h of rows) {
+		if (h.key?.trim()) headers[h.key.trim()] = h.value ?? '';
+	}
+
+	let authorization = '';
+	if (auth.type === 'basic' && auth.username.trim()) {
+		authorization = `Basic ${btoaUtf8(`${auth.username}:${auth.password}`)}`;
+	} else if (auth.type === 'bearer' && auth.token.trim()) {
+		authorization = `Bearer ${auth.token}`;
+	}
+	if (authorization) {
+		for (const name of Object.keys(headers)) {
+			if (name.toLowerCase() === 'authorization') delete headers[name];
+		}
+		headers['Authorization'] = authorization;
+	}
+	return headers;
 }
