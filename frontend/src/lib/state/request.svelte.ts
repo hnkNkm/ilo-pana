@@ -18,6 +18,7 @@ import {
 	sendBlockedReason,
 } from '../request-rules';
 import { ensureRowIds, newKeyValueRow, newRowId, type KeyValueRow, type ParamRow } from '../rows';
+import { bytesToBase64 } from '../base64';
 import { buildUrlFromParams, mergeParamsFromUrl, parseQueryParams } from '../url-utils';
 import { countActiveRows } from '../tab-counts';
 import { draftIsDirty, draftKey, type WorkingDraft } from '../working-draft';
@@ -28,7 +29,8 @@ export interface FormFieldRow {
 	value: string;
 	type: 'text' | 'file';
 	fileName: string;
-	fileContent: number[];
+	/** File content as base64 (see base64.ts); '' until a file is chosen. */
+	fileContent: string;
 	/** False until a file is chosen in this session (restored drafts carry no content). */
 	fileReady: boolean;
 	contentType: string;
@@ -65,7 +67,6 @@ export class RequestState {
 	/** Set when a restored draft asked for this auth type (its secret is never stored). */
 	authRestoredType = $state<DraftAuthType | null>(null);
 	assertionRules = $state<AssertionRuleRow[]>([]);
-	assertionError = $state('');
 
 	effectiveTimeout = $derived(clampTimeoutSec(this.timeoutSec));
 	/** What is actually sent: HEAD never carries a body. */
@@ -126,7 +127,7 @@ export class RequestState {
 			value: '',
 			type: 'text',
 			fileName: '',
-			fileContent: [],
+			fileContent: '',
 			fileReady: false,
 			contentType: '',
 		});
@@ -137,7 +138,7 @@ export class RequestState {
 	}
 
 	async attachFile(id: string, file: File) {
-		const content = Array.from(new Uint8Array(await file.arrayBuffer()));
+		const content = bytesToBase64(await file.arrayBuffer());
 		const row = this.formFields.find((f) => f.id === id);
 		if (!row) return;
 		row.fileName = file.name;
@@ -200,7 +201,7 @@ export class RequestState {
 			value: f.value,
 			type: f.type,
 			fileName: f.fileName,
-			fileContent: [],
+			fileContent: '',
 			fileReady: false,
 			contentType: f.contentType,
 		}));
@@ -224,7 +225,6 @@ export class RequestState {
 			target: a.target,
 			expected: a.expected,
 		}));
-		this.assertionError = '';
 	}
 
 	// ---- Dirty tracking ------------------------------------------------------
@@ -260,6 +260,7 @@ export class RequestState {
 				this.variables.filter((v) => v.key?.trim()).map((v) => [v.key.trim(), v.value ?? ''])
 			),
 			environment: this.environment,
+			assertions: this.assertionRules.map((r) => ({ name: r.name, kind: r.kind, target: r.target, expected: r.expected })),
 		};
 	}
 }

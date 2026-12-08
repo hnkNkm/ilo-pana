@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/config"
 )
 
@@ -485,5 +486,33 @@ func TestRequestExecutor_CancelUnknownID(t *testing.T) {
 	ex, _ := newTestExecutor(t)
 	if ex.Cancel("nope") {
 		t.Error("Cancel() = true for an unknown id")
+	}
+}
+
+func TestRequestExecutor_RunEvaluatesAssertions(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, "hello world")
+	}))
+	defer server.Close()
+	ex, _ := newTestExecutor(t)
+
+	res, err := ex.Run(context.Background(), RequestParams{
+		Method: "GET", URL: server.URL, TimeoutMs: 5000,
+		Assertions: []assertion.Rule{
+			{Kind: assertion.KindStatusRange, Target: "2xx"},
+			{Kind: assertion.KindBodyContains, Target: "mars"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if res.Response.StatusCode != 201 || len(res.Assertions) != 2 || !res.Assertions[0].Passed || res.Assertions[1].Passed {
+		t.Errorf("Run() = %+v / %+v", res.Response, res.Assertions)
+	}
+
+	none, err := ex.Run(context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 5000})
+	if err != nil || none.Assertions == nil || len(none.Assertions) != 0 {
+		t.Errorf("Run() without rules = %+v, %v; want an empty non-nil list", none, err)
 	}
 }

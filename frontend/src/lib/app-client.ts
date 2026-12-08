@@ -7,7 +7,6 @@ import {
 	DeleteCollection,
 	DeleteEnvironment,
 	DeleteRequest,
-	EvaluateAssertions,
 	ExecuteRequest,
 	ExportCollection,
 	ExportCollectionToFile,
@@ -28,6 +27,8 @@ import { ClipboardGetText, ClipboardSetText } from '$wailsjs/runtime/runtime';
 import { assertion, collection, config, curl, environment, response, service } from '$wailsjs/go/models';
 
 export type ResponseData = response.ResponseData;
+/** The response together with the outcome of the request's assertions. */
+export type ExecuteResult = service.ExecuteResult;
 export type Collection = collection.Collection;
 export type SavedRequest = collection.SavedRequest;
 export type Environment = environment.Environment;
@@ -45,7 +46,8 @@ export interface SendRequestInput {
 		value: string;
 		type: 'text' | 'file';
 		fileName: string;
-		fileContent: number[];
+		/** Base64 of the file content (the backend decodes it into bytes). */
+		fileContent: string;
 		contentType: string;
 	}>;
 	headers: Record<string, string>;
@@ -56,6 +58,8 @@ export interface SendRequestInput {
 	environment: string;
 	/** Identifies the request so it can be cancelled with cancelRequest. */
 	requestId?: string;
+	/** Response assertions, evaluated by the backend in the same round trip. */
+	assertions?: Array<{ name?: string; kind: string; target?: string; expected?: string }>;
 }
 
 type FormFieldInput = SendRequestInput['formFields'][number];
@@ -70,7 +74,8 @@ function toFormFields(fields: FormFieldInput[]): config.FormField[] {
 					value: f.value,
 					isFile: f.type === 'file',
 					fileName: f.type === 'file' ? f.fileName : '',
-					fileContent: f.type === 'file' ? f.fileContent : [],
+					// Wails types []byte as number[], but Go's JSON decoder reads a base64 string.
+					fileContent: (f.type === 'file' ? f.fileContent : '') as unknown as number[],
 					contentType: f.contentType,
 				})
 		);
@@ -95,20 +100,17 @@ export function toRequestParams(input: SendRequestInput): service.RequestParams 
 		variables: input.variables,
 		environment: input.environment,
 		requestId: input.requestId ?? '',
+		assertions: (input.assertions ?? []).map((r) => newAssertionRule(r)),
 	});
 }
 
-export async function sendRequest(input: SendRequestInput): Promise<ResponseData> {
+export async function sendRequest(input: SendRequestInput): Promise<ExecuteResult> {
 	return ExecuteRequest(toRequestParams(input));
 }
 
 /** Aborts the in-flight request started with this id; false when none was running. */
 export async function cancelRequest(requestId: string): Promise<boolean> {
 	return CancelRequest(requestId);
-}
-
-export async function evaluateAssertions(result: ResponseData, rules: AssertionRule[]): Promise<AssertionResult[]> {
-	return EvaluateAssertions(result, rules);
 }
 
 /** Builds an assertion rule DTO (used by the editor's rule rows). */
@@ -124,7 +126,8 @@ export function toCurlParams(input: SendRequestInput): service.CurlParams {
 		headers: input.headers,
 		body: input.body,
 		bodyFormat: toBackendBodyFormat(input.bodyFormat),
-		formFields: toFormFields(input.formFields),
+		// The command only names files; their content is never needed here.
+		formFields: toFormFields(input.formFields.map((f) => ({ ...f, fileContent: '' }))),
 		environment: input.environment,
 		variables: input.variables,
 	});

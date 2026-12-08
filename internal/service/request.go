@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/client"
 	"ilo-pana/internal/config"
 	"ilo-pana/internal/curl"
@@ -31,6 +32,30 @@ type RequestParams struct {
 	Environment string             `json:"environment"` // Name of the selected environment, "" for none
 	// RequestID identifies the request so it can be cancelled with Cancel; optional.
 	RequestID string `json:"requestId"`
+	// Assertions are evaluated against the response by Run, in the same
+	// round trip, so the response never travels back to the backend.
+	Assertions []assertion.Rule `json:"assertions"`
+}
+
+// ExecuteResult is what Run returns: the response and the outcome of the
+// request's assertions (in rule order; empty when there are none).
+type ExecuteResult struct {
+	Response   *response.ResponseData `json:"response"`
+	Assertions []assertion.Result     `json:"assertions"`
+}
+
+// Run executes the request like Execute and evaluates params.Assertions
+// against the response.
+func (e *RequestExecutor) Run(ctx context.Context, params RequestParams) (*ExecuteResult, error) {
+	data, err := e.Execute(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	results := assertion.Evaluate(data, params.Assertions)
+	if results == nil {
+		results = []assertion.Result{}
+	}
+	return &ExecuteResult{Response: data, Assertions: results}, nil
 }
 
 // RequestExecutor executes HTTP requests with environment and

@@ -30,9 +30,6 @@
 <p class="text-xs text-muted-foreground">
 	Rules run against the response after each send. JSON paths use dot notation, e.g. data.items[0].name.
 </p>
-{#if request.assertionError}
-	<p class="text-xs text-destructive">{request.assertionError}</p>
-{/if}
 <div class="space-y-2">
 	{#each request.assertionRules as rule (rule.id)}
 		<div class="flex flex-wrap gap-2 items-center">

@@ -64,7 +64,7 @@ describe('snapshot / apply', () => {
 		a.authType = 'basic';
 		a.authUsername = 'al';
 		a.formFields = [
-			{ id: '3', key: 'f', value: 'v', type: 'text', fileName: '', fileContent: [], fileReady: false, contentType: '' },
+			{ id: '3', key: 'f', value: 'v', type: 'text', fileName: '', fileContent: '', fileReady: false, contentType: '' },
 		];
 		a.assertionRules = [{ id: '4', name: 'ok', kind: 'status_equals', target: '200' }];
 
@@ -126,11 +126,11 @@ describe('snapshot / apply', () => {
 				formFields: [{ key: 'avatar', value: '', type: 'file', fileName: 'a.png', contentType: 'image/png', hasFile: true }],
 			})
 		);
-		expect(r.formFields[0]).toMatchObject({ fileContent: [], fileReady: false });
+		expect(r.formFields[0]).toMatchObject({ fileContent: '', fileReady: false });
 		expect(r.blockedReason).toMatch(/"avatar"/);
 
 		await r.attachFile(r.formFields[0].id, new File([new Uint8Array([1, 2, 3])], 'b.bin'));
-		expect(r.formFields[0]).toMatchObject({ fileName: 'b.bin', fileContent: [1, 2, 3], fileReady: true, contentType: 'application/octet-stream' });
+		expect(r.formFields[0]).toMatchObject({ fileName: 'b.bin', fileContent: 'AQID', fileReady: true, contentType: 'application/octet-stream' });
 		expect(r.blockedReason).toBe('');
 	});
 });
@@ -178,6 +178,7 @@ describe('toRequestInput', () => {
 		r.sessionName = 's';
 		r.sessionNew = true;
 		r.environment = 'dev';
+		r.assertionRules = [{ id: 'a', name: 'ok', kind: 'status_equals', target: '200' }];
 		expect(r.toRequestInput()).toEqual({
 			method: 'POST',
 			url: 'https://e.com/p',
@@ -190,6 +191,7 @@ describe('toRequestInput', () => {
 			sessionNew: true,
 			variables: { T: 'v' },
 			environment: 'dev',
+			assertions: [{ name: 'ok', kind: 'status_equals', target: '200', expected: undefined }],
 		});
 	});
 

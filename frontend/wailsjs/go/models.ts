@@ -422,6 +422,38 @@ export namespace service {
 		    return a;
 		}
 	}
+	export class ExecuteResult {
+	    response?: response.ResponseData;
+	    assertions: assertion.Result[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ExecuteResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.response = this.convertValues(source["response"], response.ResponseData);
+	        this.assertions = this.convertValues(source["assertions"], assertion.Result);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class RequestParams {
 	    method: string;
 	    url: string;
@@ -435,6 +467,7 @@ export namespace service {
 	    variables: Record<string, string>;
 	    environment: string;
 	    requestId: string;
+	    assertions: assertion.Rule[];
 	
 	    static createFrom(source: any = {}) {
 	        return new RequestParams(source);
@@ -454,6 +487,7 @@ export namespace service {
 	        this.variables = source["variables"];
 	        this.environment = source["environment"];
 	        this.requestId = source["requestId"];
+	        this.assertions = this.convertValues(source["assertions"], assertion.Rule);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

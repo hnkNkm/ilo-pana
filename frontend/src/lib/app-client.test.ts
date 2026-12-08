@@ -45,15 +45,32 @@ describe('toRequestParams', () => {
 			input({
 				bodyFormat: 'form-data',
 				formFields: [
-					{ key: ' name ', value: 'v', type: 'text', fileName: 'stale.txt', fileContent: [1], contentType: '' },
-					{ key: 'file', value: '', type: 'file', fileName: 'a.bin', fileContent: [1, 2], contentType: 'x/y' },
-					{ key: ' ', value: 'skipped', type: 'text', fileName: '', fileContent: [], contentType: '' },
+					{ key: ' name ', value: 'v', type: 'text', fileName: 'stale.txt', fileContent: 'AQ==', contentType: '' },
+					{ key: 'file', value: '', type: 'file', fileName: 'a.bin', fileContent: 'AQI=', contentType: 'x/y' },
+					{ key: ' ', value: 'skipped', type: 'text', fileName: '', fileContent: '', contentType: '' },
 				],
 			})
 		);
 		expect(p.formFields).toHaveLength(2);
-		expect(p.formFields[0]).toMatchObject({ key: 'name', isFile: false, fileName: '', fileContent: [] });
-		expect(p.formFields[1]).toMatchObject({ key: 'file', isFile: true, fileName: 'a.bin', fileContent: [1, 2] });
+		expect(p.formFields[0]).toMatchObject({ key: 'name', isFile: false, fileName: '', fileContent: '' });
+		// base64 string, not a number array: the backend decodes it into bytes
+		expect(p.formFields[1]).toMatchObject({ key: 'file', isFile: true, fileName: 'a.bin', fileContent: 'AQI=' });
+	});
+});
+
+describe('assertions travel with the request', () => {
+	it('maps rules to backend rules, keeping their names', () => {
+		const p = toRequestParams(input({ assertions: [{ name: 'ok', kind: 'status_equals', target: '200' }, { kind: 'json_path_equals', target: 'a', expected: '1' }] }));
+		expect(p.assertions.map((r) => [r.name, r.kind, r.target, r.expected])).toEqual([
+			['ok', 'status_equals', '200', undefined],
+			[undefined, 'json_path_equals', 'a', '1'],
+		]);
+		expect(toRequestParams(input()).assertions).toEqual([]);
+	});
+
+	it('Copy as cURL params never carry file content', () => {
+		const p = toCurlParams(input({ bodyFormat: 'form-data', formFields: [{ key: 'f', value: '', type: 'file', fileName: 'a.png', fileContent: 'AQ==', contentType: 'image/png' }] }));
+		expect(p.formFields[0]).toMatchObject({ isFile: true, fileName: 'a.png', fileContent: '' });
 	});
 });
 
@@ -63,9 +80,9 @@ describe('toCurlParams', () => {
 			input({
 				bodyFormat: 'form-data',
 				formFields: [
-					{ key: ' a ', value: '{{V}}', type: 'text', fileName: '', fileContent: [], contentType: '' },
-					{ key: ' ', value: 'skipped', type: 'text', fileName: '', fileContent: [], contentType: '' },
-					{ key: 'f', value: '', type: 'file', fileName: 'a.png', fileContent: [1], contentType: 'image/png' },
+					{ key: ' a ', value: '{{V}}', type: 'text', fileName: '', fileContent: '', contentType: '' },
+					{ key: ' ', value: 'skipped', type: 'text', fileName: '', fileContent: '', contentType: '' },
+					{ key: 'f', value: '', type: 'file', fileName: 'a.png', fileContent: 'AQ==', contentType: 'image/png' },
 				],
 			})
 		);

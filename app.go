@@ -5,11 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/collection"
 	"ilo-pana/internal/curl"
 	"ilo-pana/internal/environment"
-	"ilo-pana/internal/response"
 	"ilo-pana/internal/service"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -45,14 +43,15 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 }
 
-// ExecuteRequest executes an HTTP request and returns structured response data
-// for the GUI. A request with a RequestID can be aborted with CancelRequest.
-func (a *App) ExecuteRequest(params service.RequestParams) (*response.ResponseData, error) {
+// ExecuteRequest executes an HTTP request, evaluates its assertions and
+// returns the response with the assertion results for the GUI. A request with
+// a RequestID can be aborted with CancelRequest.
+func (a *App) ExecuteRequest(params service.RequestParams) (*service.ExecuteResult, error) {
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.executor.Execute(ctx, params)
+	return a.executor.Run(ctx, params)
 }
 
 // CancelRequest aborts the in-flight request started with the given
@@ -121,12 +120,6 @@ func (a *App) DeleteEnvironment(name string) error {
 // returning the number of imported endpoints.
 func (a *App) ImportOpenAPI(content, collectionName string) (int, error) {
 	return a.openapi.Import(content, collectionName)
-}
-
-// EvaluateAssertions runs assertion rules against a response and returns
-// the pass/fail results in rule order.
-func (a *App) EvaluateAssertions(data *response.ResponseData, rules []assertion.Rule) []assertion.Result {
-	return assertion.Evaluate(data, rules)
 }
 
 // GenerateCurl renders the current request as a curl command, resolving

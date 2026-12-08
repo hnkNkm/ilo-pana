@@ -11,15 +11,12 @@ import {
 	writeClipboard,
 	deleteCollection,
 	deleteRequest,
-	evaluateAssertions,
 	exportCollection,
 	generateCurl,
 	getCollection,
 	listCollections,
 	listEnvironments,
-	newAssertionRule,
 	sendRequest,
-	type AssertionResult,
 	type Collection,
 	type SavedRequest,
 } from '../app-client';
@@ -85,7 +82,6 @@ export class AppState {
 		const draft = req.snapshot();
 		const requestId = crypto.randomUUID();
 		const input = { ...req.toRequestInput(), requestId };
-		const rules = req.assertionRules.map((r) => newAssertionRule(r));
 		const startedAt = performance.now();
 		const elapsed = () => Math.round(performance.now() - startedAt);
 		let outcome: HistoryOutcome = { status: 'error', elapsedMs: 0 };
@@ -105,20 +101,11 @@ export class AppState {
 				outcome = { status: 'cancelled', elapsedMs: elapsed() };
 				this.lastResult = CANCELLED_RESULT;
 			} else {
-				outcome = { status: result.statusCode, elapsedMs: result.elapsedMs };
-
-				// Run configured assertions against the response
-				req.assertionError = '';
-				let results: AssertionResult[] = [];
-				if (rules.length) {
-					try {
-						results = await evaluateAssertions(result, rules);
-					} catch (e) {
-						results = [];
-						req.assertionError = extractErrorMessage(e);
-					}
-				}
-				this.lastResult = responseResult(result, results);
+				// The backend evaluated the assertions in the same round trip.
+				const data = result.response;
+				if (!data) throw new Error('the backend returned no response');
+				outcome = { status: data.statusCode, elapsedMs: data.elapsedMs };
+				this.lastResult = responseResult(data, result.assertions ?? []);
 			}
 		} catch (err) {
 			if (isCancelledError(err)) {

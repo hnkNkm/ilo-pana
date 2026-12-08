@@ -12,7 +12,6 @@ vi.mock('../app-client', () => ({
 	openImportFile: vi.fn(),
 	saveResponseToFile: vi.fn(),
 	exportCollectionToFile: vi.fn(),
-	evaluateAssertions: vi.fn(),
 	generateCurl: vi.fn(),
 	newAssertionRule: (p: object) => ({ ...p }),
 	listCollections: vi.fn(),
@@ -37,8 +36,11 @@ import { RequestState } from './request.svelte';
 const sendRequest = vi.mocked(client.sendRequest);
 const ask = vi.mocked(confirm.ask);
 
-function response(statusCode = 200, body = '{}') {
-	return { statusCode, elapsedMs: 7, body, headers: { A: 'b' } } as unknown as Awaited<ReturnType<typeof client.sendRequest>>;
+function response(statusCode = 200, body = '{}', assertions: unknown[] = []) {
+	return {
+		response: { statusCode, elapsedMs: 7, body, headers: { A: 'b' } },
+		assertions,
+	} as unknown as client.ExecuteResult;
 }
 
 let req: RequestState;
@@ -100,17 +102,23 @@ describe('AppState.send', () => {
 		req.url = 'https://e.com';
 		req.method = 'POST';
 		req.bodyFormat = 'form-data';
-		req.formFields = [{ id: '1', key: 'f', value: '', type: 'file', fileName: '', fileContent: [], fileReady: false, contentType: '' }];
+		req.formFields = [{ id: '1', key: 'f', value: '', type: 'file', fileName: '', fileContent: '', fileReady: false, contentType: '' }];
 		await app.send();
 		expect(sendRequest).not.toHaveBeenCalled();
 	});
 
-	it('reports assertion evaluation failures without losing the response', async () => {
-		req.assertionRules = [{ id: '1', name: '', kind: 'status_equals', target: '200' }];
-		sendRequest.mockResolvedValueOnce(response());
-		vi.mocked(client.evaluateAssertions).mockRejectedValueOnce(new Error('bad rule'));
+	it('sends the assertion rules with the request and shows the results that come back with the response', async () => {
+		req.assertionRules = [{ id: '1', name: 'ok', kind: 'status_equals', target: '200' }];
+		const results = [{ rule: { name: 'ok', kind: 'status_equals', target: '200' }, passed: true, message: 'ok' }];
+		sendRequest.mockResolvedValueOnce(response(200, '{}', results));
 		await app.send();
-		expect(req.assertionError).toBe('bad rule');
+		expect(sendRequest.mock.calls[0][0].assertions).toEqual([{ name: 'ok', kind: 'status_equals', target: '200', expected: undefined }]);
+		expect(app.lastResult).toMatchObject({ kind: 'response', statusCode: 200, assertionResults: results });
+	});
+
+	it('a response without assertion results shows none', async () => {
+		sendRequest.mockResolvedValueOnce({ response: { statusCode: 200, elapsedMs: 1, body: '', headers: {} } } as unknown as client.ExecuteResult);
+		await app.send();
 		expect(app.lastResult).toMatchObject({ kind: 'response', assertionResults: [] });
 	});
 });

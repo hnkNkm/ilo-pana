@@ -1,17 +1,24 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/collection"
 	"ilo-pana/internal/config"
 	"ilo-pana/internal/environment"
+	"ilo-pana/internal/response"
 	"ilo-pana/internal/service"
 )
 
@@ -30,7 +37,7 @@ func TestExecuteRequest(t *testing.T) {
 	app := newTestApp(t)
 
 	t.Run("basic_get", func(t *testing.T) {
-		result, err := app.ExecuteRequest(service.RequestParams{
+		result, err := execute(app, service.RequestParams{
 			Method:    "get",
 			URL:       server.URL + "/json",
 			TimeoutMs: 5000,
@@ -47,7 +54,7 @@ func TestExecuteRequest(t *testing.T) {
 	})
 
 	t.Run("variable_expansion", func(t *testing.T) {
-		result, err := app.ExecuteRequest(service.RequestParams{
+		result, err := execute(app, service.RequestParams{
 			Method:    "GET",
 			URL:       "{{BASE}}/users/{{ID}}",
 			Headers:   map[string]string{"X-Token": "token-{{TOKEN}}"},
@@ -84,7 +91,7 @@ func TestExecuteRequest(t *testing.T) {
 			t.Fatalf("SaveEnvironment() error = %v", err)
 		}
 
-		result, err := app.ExecuteRequest(service.RequestParams{
+		result, err := execute(app, service.RequestParams{
 			Method:      "GET",
 			URL:         "{{BASE}}/env/{{ID}}",
 			TimeoutMs:   5000,
@@ -105,7 +112,7 @@ func TestExecuteRequest(t *testing.T) {
 	})
 
 	t.Run("request_variables_override_environment", func(t *testing.T) {
-		result, err := app.ExecuteRequest(service.RequestParams{
+		result, err := execute(app, service.RequestParams{
 			Method:      "GET",
 			URL:         "{{BASE}}/override",
 			Headers:     map[string]string{"X-Mode": "{{MODE}}"},
@@ -128,7 +135,7 @@ func TestExecuteRequest(t *testing.T) {
 	})
 
 	t.Run("missing_environment_errors", func(t *testing.T) {
-		_, err := app.ExecuteRequest(service.RequestParams{
+		_, err := execute(app, service.RequestParams{
 			Method:      "GET",
 			URL:         server.URL,
 			TimeoutMs:   5000,
@@ -140,7 +147,7 @@ func TestExecuteRequest(t *testing.T) {
 	})
 
 	t.Run("invalid_url", func(t *testing.T) {
-		_, err := app.ExecuteRequest(service.RequestParams{
+		_, err := execute(app, service.RequestParams{
 			Method:    "GET",
 			URL:       "not-a-url",
 			TimeoutMs: 5000,
@@ -152,7 +159,7 @@ func TestExecuteRequest(t *testing.T) {
 
 	t.Run("timeout_clamped_to_max", func(t *testing.T) {
 		// TimeoutMs above the 5-minute cap should be accepted (clamped server-side)
-		result, err := app.ExecuteRequest(service.RequestParams{
+		result, err := execute(app, service.RequestParams{
 			Method:    "GET",
 			URL:       server.URL,
 			TimeoutMs: 999999999,
@@ -166,7 +173,7 @@ func TestExecuteRequest(t *testing.T) {
 	})
 
 	t.Run("multipart_upload", func(t *testing.T) {
-		result, err := app.ExecuteRequest(service.RequestParams{
+		result, err := execute(app, service.RequestParams{
 			Method:     "POST",
 			URL:        server.URL + "/multipart",
 			BodyFormat: "multipart",
@@ -195,7 +202,7 @@ func TestExecuteRequest(t *testing.T) {
 	})
 
 	t.Run("urlencoded_form", func(t *testing.T) {
-		result, err := app.ExecuteRequest(service.RequestParams{
+		result, err := execute(app, service.RequestParams{
 			Method:     "POST",
 			URL:        server.URL + "/form",
 			BodyFormat: "urlencoded",
@@ -562,7 +569,7 @@ func TestCancelRequest(t *testing.T) {
 	app := newTestApp(t)
 	errc := make(chan error, 1)
 	go func() {
-		_, err := app.ExecuteRequest(service.RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 30000, RequestID: "req-1"})
+		_, err := execute(app, service.RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 30000, RequestID: "req-1"})
 		errc <- err
 	}()
 	select {
@@ -588,4 +595,115 @@ func TestCancelRequest(t *testing.T) {
 	if app.CancelRequest("unknown") {
 		t.Error("CancelRequest() = true for an unknown id")
 	}
+}
+
+// execute runs a request through the App and returns just the response.
+func execute(app *App, params service.RequestParams) (*response.ResponseData, error) {
+	res, err := app.ExecuteRequest(params)
+	if err != nil {
+		return nil, err
+	}
+	return res.Response, nil
+}
+
+// The frontend sends uploads as base64 strings (compact in JS memory); Go's JSON
+// decoder turns them into the FormField bytes the multipart body is built from.
+func TestExecuteRequest_Base64Upload(t *testing.T) {
+	content := []byte("PNG\x00\x01binary\xffcontent\n")
+	var gotFile []byte
+	var gotName, gotType, gotTitle string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		gotTitle = r.FormValue("title")
+		f, hdr, err := r.FormFile("file")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		defer f.Close()
+		gotName, gotType = hdr.Filename, hdr.Header.Get("Content-Type")
+		gotFile, _ = io.ReadAll(f)
+	}))
+	defer server.Close()
+
+	payload := fmt.Sprintf(`{"method":"POST","url":%q,"bodyFormat":"multipart","timeoutMs":5000,"formFields":[`+
+		`{"key":"title","value":"doc","isFile":false,"fileName":"","fileContent":null,"contentType":""},`+
+		`{"key":"file","value":"","isFile":true,"fileName":"logo.png","fileContent":%q,"contentType":"image/png"}]}`,
+		server.URL, base64.StdEncoding.EncodeToString(content))
+	var params service.RequestParams
+	if err := json.Unmarshal([]byte(payload), &params); err != nil {
+		t.Fatalf("Unmarshal() error = %v", err)
+	}
+
+	res, err := newTestApp(t).ExecuteRequest(params)
+	if err != nil {
+		t.Fatalf("ExecuteRequest() error = %v", err)
+	}
+	if res.Response.StatusCode != 200 {
+		t.Fatalf("status = %d", res.Response.StatusCode)
+	}
+	if !bytes.Equal(gotFile, content) || gotName != "logo.png" || gotType != "image/png" || gotTitle != "doc" {
+		t.Errorf("server got file %q name %q type %q title %q", gotFile, gotName, gotType, gotTitle)
+	}
+}
+
+func TestExecuteRequest_AssertionsInTheSameRoundTrip(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Trace", "abc")
+		fmt.Fprint(w, `{"name":"pikachu","stats":[1,2,3]}`)
+	}))
+	defer server.Close()
+	app := newTestApp(t)
+
+	t.Run("results come back with the response, in rule order", func(t *testing.T) {
+		res, err := app.ExecuteRequest(service.RequestParams{
+			Method:    "GET",
+			URL:       server.URL,
+			TimeoutMs: 5000,
+			Assertions: []assertion.Rule{
+				{Name: "ok", Kind: assertion.KindStatusEquals, Target: "200"},
+				{Kind: assertion.KindJSONPathEquals, Target: "name", Expected: "raichu"},
+				{Kind: assertion.KindJSONPathLength, Target: "stats", Expected: "3"},
+				{Kind: assertion.KindHeaderEquals, Target: "x-trace", Expected: "abc"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("ExecuteRequest() error = %v", err)
+		}
+		if res.Response == nil || res.Response.StatusCode != 200 {
+			t.Fatalf("response = %+v", res.Response)
+		}
+		var passed []bool
+		for _, r := range res.Assertions {
+			passed = append(passed, r.Passed)
+		}
+		if !reflect.DeepEqual(passed, []bool{true, false, true, true}) {
+			t.Errorf("passed = %v, want [true false true true]: %+v", passed, res.Assertions)
+		}
+		if res.Assertions[0].Rule.Name != "ok" {
+			t.Errorf("rule not echoed back: %+v", res.Assertions[0].Rule)
+		}
+	})
+
+	t.Run("no rules means an empty, non-null result list", func(t *testing.T) {
+		res, err := app.ExecuteRequest(service.RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 5000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := json.Marshal(res)
+		if !strings.Contains(string(out), `"assertions":[]`) || !strings.Contains(string(out), `"response":{`) {
+			t.Errorf("JSON = %s, want response and an empty assertions array", out)
+		}
+	})
+
+	t.Run("a failed request has no result and no assertions run", func(t *testing.T) {
+		res, err := app.ExecuteRequest(service.RequestParams{Method: "GET", URL: "not-a-url", TimeoutMs: 5000, Assertions: []assertion.Rule{{Kind: assertion.KindStatusEquals, Target: "200"}}})
+		if err == nil || res != nil {
+			t.Errorf("ExecuteRequest() = %+v, %v; want nil result and an error", res, err)
+		}
+	})
 }
