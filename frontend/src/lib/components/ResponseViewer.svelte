@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
+	import { TAB_PANEL_FOCUS } from '$lib/tab-panel';
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
 	import Copy from '@lucide/svelte/icons/copy';
@@ -148,31 +149,31 @@
 				</TabsTrigger>
 			</TabsList>
 
-			<TabsContent value="body" class="mt-2 min-h-0 flex-1 flex-col data-[state=active]:flex">
+			<TabsContent value="body" class="{TAB_PANEL_FOCUS} mt-2 min-h-0 flex-1 flex-col data-[state=active]:flex">
 				<ResponseBody {resp} bind:searchOpen {focusTick} onsave={downloadResponse} />
 			</TabsContent>
 
-			<TabsContent value="headers" class="mt-2 min-h-0 flex-1 overflow-auto">
+			<TabsContent value="headers" class="{TAB_PANEL_FOCUS} mt-2 min-h-0 flex-1 overflow-auto">
 				<HeadersTable headers={resp.headers} />
 			</TabsContent>
 
-			<TabsContent value="cookies" class="mt-2 min-h-0 flex-1 overflow-auto">
+			<TabsContent value="cookies" class="{TAB_PANEL_FOCUS} mt-2 min-h-0 flex-1 overflow-auto">
 				<CookiesPanel cookies={resp.cookies} />
 			</TabsContent>
 
-			<TabsContent value="timing" class="mt-2 min-h-0 flex-1 overflow-auto">
+			<TabsContent value="timing" class="{TAB_PANEL_FOCUS} mt-2 min-h-0 flex-1 overflow-auto">
 				<TimingPanel timing={resp.timing} redirected={resp.redirects.length > 0} />
 			</TabsContent>
 
-			<TabsContent value="request" class="mt-2 min-h-0 flex-1 overflow-auto">
+			<TabsContent value="request" class="{TAB_PANEL_FOCUS} mt-2 min-h-0 flex-1 overflow-auto">
 				<RequestPanel {resp} />
 			</TabsContent>
 
-			<TabsContent value="captures" class="mt-2 min-h-0 flex-1 overflow-auto">
+			<TabsContent value="captures" class="{TAB_PANEL_FOCUS} mt-2 min-h-0 flex-1 overflow-auto">
 				<CapturesPanel captures={resp.captures} capturedTo={resp.capturedTo} />
 			</TabsContent>
 
-			<TabsContent value="assertions" class="mt-2 min-h-0 flex-1 overflow-auto">
+			<TabsContent value="assertions" class="{TAB_PANEL_FOCUS} mt-2 min-h-0 flex-1 overflow-auto">
 				{#if assertionResults.length > 0}
 					<p class="mb-2 text-xs font-medium {assertionPassedCount === assertionResults.length ? 'text-success' : 'text-destructive'}">
 						{assertionPassedCount}/{assertionResults.length} passed

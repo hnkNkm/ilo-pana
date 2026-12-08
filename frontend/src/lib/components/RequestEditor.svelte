@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
+	import { TAB_PANEL_FOCUS } from '$lib/tab-panel';
 	import UrlBar from '$lib/components/UrlBar.svelte';
 	import ResolvedUrl from '$lib/components/ResolvedUrl.svelte';
 	import OptionsBar from '$lib/components/OptionsBar.svelte';
@@ -56,7 +57,7 @@
 			<TabsTrigger value="body" disabled={request.method === 'HEAD'}>Body</TabsTrigger>
 		</TabsList>
 
-		<TabsContent value="params" class="space-y-2">
+		<TabsContent value="params" class="{TAB_PANEL_FOCUS} space-y-2">
 			<p class="text-xs text-muted-foreground">Query parameters are merged into the URL automatically.</p>
 			<KeyValueTable
 				bind:rows={request.queryParams}
@@ -69,7 +70,7 @@
 			/>
 		</TabsContent>
 
-		<TabsContent value="headers" class="space-y-2">
+		<TabsContent value="headers" class="{TAB_PANEL_FOCUS} space-y-2">
 			<KeyValueTable
 				bind:rows={request.headers}
 				showEnabled
@@ -82,11 +83,11 @@
 			/>
 		</TabsContent>
 
-		<TabsContent value="auth" class="space-y-3">
+		<TabsContent value="auth" class="{TAB_PANEL_FOCUS} space-y-3">
 			<AuthTab />
 		</TabsContent>
 
-		<TabsContent value="variables" class="space-y-2">
+		<TabsContent value="variables" class="{TAB_PANEL_FOCUS} space-y-2">
 			<p class="text-xs text-muted-foreground">
 				{'Variables are referenced with {{NAME}} syntax in the URL, headers, and body.'}
 			</p>
@@ -100,15 +101,15 @@
 			/>
 		</TabsContent>
 
-		<TabsContent value="assertions" class="space-y-2">
+		<TabsContent value="assertions" class="{TAB_PANEL_FOCUS} space-y-2">
 			<AssertionsTab />
 		</TabsContent>
 
-		<TabsContent value="captures" class="space-y-2">
+		<TabsContent value="captures" class="{TAB_PANEL_FOCUS} space-y-2">
 			<CapturesTab />
 		</TabsContent>
 
-		<TabsContent value="body">
+		<TabsContent value="body" class={TAB_PANEL_FOCUS}>
 			<BodyTab />
 		</TabsContent>
 	</Tabs>
