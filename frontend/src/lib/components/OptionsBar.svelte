@@ -1,13 +1,15 @@
 <script lang="ts">
+	import { Button } from '$lib/components/ui/button';
+	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
-	import { Select, SelectContent, SelectItem, SelectTrigger } from '$lib/components/ui/select';
-	import { Badge } from '$lib/components/ui/badge';
+	import Save from '@lucide/svelte/icons/save';
+	import ImportMenu from '$lib/components/ImportMenu.svelte';
 	import { request } from '$lib/state/request.svelte';
-	import { app } from '$lib/state/app.svelte';
+	import { ui } from '$lib/state/ui.svelte';
 </script>
 
-<div class="flex flex-wrap items-end gap-3">
+<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
 	<div class="flex items-center gap-2">
 		<Label for="timeout-input" class="whitespace-nowrap text-sm">Timeout (s)</Label>
 		<Input
@@ -16,10 +18,10 @@
 			min="1"
 			max="300"
 			bind:value={request.timeoutSec}
-			class="w-24 text-right font-mono"
+			class="h-8 w-20 text-right font-mono"
 		/>
 		{#if request.timeoutSec !== request.effectiveTimeout}
-			<span class="text-xs text-amber-600 dark:text-amber-400 whitespace-nowrap">Will be sent as {request.effectiveTimeout}s</span>
+			<span class="whitespace-nowrap text-xs text-warning">Will be sent as {request.effectiveTimeout}s</span>
 		{/if}
 	</div>
 	<div class="flex items-center gap-2">
@@ -27,34 +29,17 @@
 		<Input
 			id="session-name-input"
 			type="text"
-			placeholder="Session name (optional)"
+			placeholder="optional"
 			bind:value={request.sessionName}
-			class="w-48 font-mono"
+			class="h-8 w-36 font-mono"
 		/>
-		<label class="flex items-center gap-2 text-sm cursor-pointer">
-			<input type="checkbox" bind:checked={request.sessionNew} class="h-4 w-4" />
-			New session
-		</label>
+		<Checkbox id="session-new" bind:checked={request.sessionNew} />
+		<Label for="session-new" class="cursor-pointer whitespace-nowrap text-sm" title="Discard the stored cookies and headers of this session before sending">New session</Label>
 	</div>
-	<div class="flex items-center gap-2">
-		<Label for="environment-select" class="whitespace-nowrap text-sm">Environment</Label>
-		<Select type="single" value={request.environment} onValueChange={(v) => (request.environment = typeof v === 'string' ? v : '')}>
-			<SelectTrigger class="w-44 font-mono text-sm" id="environment-select-trigger">
-				<span class={request.environment ? 'text-emerald-600' : 'text-slate-400'}>
-					{request.environment || 'No Environment'}
-				</span>
-			</SelectTrigger>
-			<SelectContent>
-				<SelectItem value="">No Environment</SelectItem>
-				{#each app.environments as name (name)}
-					<SelectItem value={name} class="font-mono">{name}</SelectItem>
-				{/each}
-			</SelectContent>
-		</Select>
-		{#if request.environment}
-			<Badge variant="outline" class="text-xs bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
-				Using {request.environment} variables
-			</Badge>
-		{/if}
+	<div class="ml-auto flex items-center gap-2">
+		<Button variant="outline" size="sm" onclick={() => (ui.saveDialogOpen = true)}>
+			<Save class="h-4 w-4" /> Save
+		</Button>
+		<ImportMenu />
 	</div>
 </div>

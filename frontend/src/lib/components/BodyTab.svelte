@@ -19,7 +19,7 @@
 
 <div class="space-y-2">
 	{#if request.bodyWarn}
-		<p class="text-xs text-amber-600 dark:text-amber-400">{request.bodyWarn}</p>
+		<p class="text-xs text-warning">{request.bodyWarn}</p>
 	{/if}
 	<div class="flex flex-wrap gap-2">
 		<div class="w-36">
@@ -39,7 +39,7 @@
 		<Textarea
 			placeholder="Request body (JSON, XML, etc.)"
 			bind:value={request.body}
-			class="min-h-[200px] font-mono text-sm"
+			class="min-h-[140px] font-mono text-sm"
 		/>
 	{:else}
 		<div class="space-y-2">
@@ -72,7 +72,7 @@
 							<Button variant="outline" size="sm" onclick={() => document.getElementById(fileInputId(f.id))?.click()}>
 								Choose file
 							</Button>
-							<span class="text-xs font-mono truncate {f.fileReady ? 'text-slate-400' : 'text-amber-600 dark:text-amber-400'}">
+							<span class="text-xs font-mono truncate {f.fileReady ? 'text-muted-foreground' : 'text-warning'}">
 								{#if f.fileReady}
 									{f.fileName}
 								{:else if f.fileName}

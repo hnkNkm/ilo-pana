@@ -1,15 +1,12 @@
 <script lang="ts">
-	import { Badge } from '$lib/components/ui/badge';
-	import { ScrollArea } from '$lib/components/ui/scroll-area';
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
-	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
 	import JsonTree from '$lib/components/JsonTree.svelte';
 	import { formatBytes, formatJson, getStatusColor, utf8ByteLength } from '$lib/format';
-	import { displayBody, type LastResult } from '$lib/response-state';
+	import { displayBody, downloadInfo, type LastResult } from '$lib/response-state';
 	import type { AssertionResult } from '$lib/app-client';
 
 	let { result } = $props<{ result: LastResult }>();
@@ -36,184 +33,102 @@
 	}
 
 	function downloadResponse() {
-		const blob = new Blob([response], { type: 'application/json' });
+		const { extension, mime } = downloadInfo(resp?.contentType ?? '');
+		const blob = new Blob([response], { type: mime });
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement('a');
 		a.href = url;
-		a.download = `response-${Date.now()}.json`;
+		a.download = `response-${Date.now()}.${extension}`;
 		document.body.appendChild(a);
 		a.click();
 		document.body.removeChild(a);
 		URL.revokeObjectURL(url);
 	}
+
+	const panelClass = 'min-h-0 flex-1 overflow-auto rounded-md border bg-muted/30 p-3 font-mono text-xs leading-relaxed';
 </script>
 
-<Card class="shadow-lg border-slate-200 dark:border-slate-800">
-	<CardHeader class="bg-gradient-to-r from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-800">
-		<div class="flex items-center justify-between">
-			<CardTitle class="flex items-center gap-2">
-				<svg class="h-5 w-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-				</svg>
-				Response
-			</CardTitle>
-			{#if resp}
-				<div class="flex items-center gap-2">
-					<Badge class={resp.statusCode ? getStatusColor(resp.statusCode) : ''}>
-						{resp.statusCode || 'N/A'}
-					</Badge>
-					<Badge variant="outline">{resp.elapsedMs}ms</Badge>
-					<Badge variant="outline">{formatBytes(utf8ByteLength(resp.body))}</Badge>
-					{#if assertionResults.length > 0}
-						<Badge
-							class={assertionPassedCount === assertionResults.length
-								? 'bg-emerald-600 text-white'
-								: 'bg-red-600 text-white'}
-						>
-							{assertionPassedCount}/{assertionResults.length} assertions
-						</Badge>
-					{/if}
-					<Button
-						variant="outline"
-						size="icon"
-						onclick={copyResponse}
-						title="Copy response body to clipboard"
-					>
-						<Copy class="h-4 w-4" />
-					</Button>
-					<Button
-						variant="outline"
-						size="icon"
-						onclick={downloadResponse}
-						title="Download response body as JSON"
-					>
-						<Download class="h-4 w-4" />
-					</Button>
-				</div>
+<section class="flex h-full min-h-0 flex-col p-3" aria-label="Response">
+	{#if result.kind === 'error'}
+		<Alert variant="destructive">
+			<AlertDescription>{result.message}</AlertDescription>
+		</Alert>
+	{:else if resp}
+		<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+			<span class={`rounded px-2 py-0.5 text-xs ${resp.statusCode ? getStatusColor(resp.statusCode) : 'bg-muted text-muted-foreground'}`}>
+				{resp.statusCode || 'N/A'}
+			</span>
+			<span class="text-muted-foreground">{resp.elapsedMs} ms</span>
+			<span class="text-muted-foreground">{formatBytes(utf8ByteLength(resp.body))}</span>
+			{#if resp.contentType}
+				<span class="font-mono text-xs text-muted-foreground">{resp.contentType}</span>
 			{/if}
-		</div>
-	</CardHeader>
-	<CardContent>
-		{#if result.kind === 'error'}
-			<Alert variant="destructive">
-				<AlertDescription>{result.message}</AlertDescription>
-			</Alert>
-		{:else if resp}
-			<Tabs value="body" class="w-full">
-				<TabsList class="grid w-full grid-cols-3">
-					<TabsTrigger value="body">Body</TabsTrigger>
-					<TabsTrigger value="headers">Headers</TabsTrigger>
-					<TabsTrigger value="assertions">Assertions</TabsTrigger>
-				</TabsList>
-
-				<TabsContent value="body" class="mt-4">
-					<div class="rounded-lg border border-slate-700 bg-slate-900 shadow-xl overflow-hidden">
-						<div class="flex items-center justify-between px-4 py-2 bg-slate-800 border-b border-slate-700">
-							<div class="flex items-center gap-2">
-								<div class="w-3 h-3 rounded-full bg-red-500"></div>
-								<div class="w-3 h-3 rounded-full bg-yellow-500"></div>
-								<div class="w-3 h-3 rounded-full bg-green-500"></div>
-								<span class="text-xs text-slate-400 font-mono">response.json</span>
-							</div>
-							<div class="flex items-center gap-2">
-								{#if responseIsJson}
-									<div class="flex rounded-md bg-slate-900 border border-slate-700 p-0.5 text-[11px] font-mono">
-										<button
-											class="rounded px-2 py-0.5 {responseViewMode === 'raw' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}"
-											onclick={() => (responseViewMode = 'raw')}
-											title="Raw response text"
-										>Raw</button>
-										<button
-											class="rounded px-2 py-0.5 {responseViewMode === 'pretty' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}"
-											onclick={() => (responseViewMode = 'pretty')}
-											title="Pretty-printed JSON"
-										>Pretty</button>
-										<button
-											class="rounded px-2 py-0.5 {responseViewMode === 'tree' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}"
-											onclick={() => (responseViewMode = 'tree')}
-											title="Collapsible JSON tree with search"
-										>Tree</button>
-									</div>
-								{/if}
-								<button onclick={copyResponse} class="text-slate-400 hover:text-white transition-colors p-1" title="Copy to clipboard">
-									<Copy class="h-4 w-4" />
-								</button>
-							</div>
-						</div>
-						{#if responseIsJson && responseViewMode === 'tree'}
-							<div class="h-[600px] w-full bg-gray-900">
-								<JsonTree value={parsedResponse} />
-							</div>
-						{:else if responseIsJson && responseViewMode === 'raw'}
-							<ScrollArea class="h-[600px] w-full bg-gray-900" orientation="both">
-								<pre class="block w-full min-w-max p-4 text-left text-[12px] font-mono leading-[1.4] text-gray-200 whitespace-pre">{response}</pre>
-							</ScrollArea>
-						{:else}
-							<ScrollArea class="h-[600px] w-full bg-gray-900" orientation="both">
-								<pre class="block w-full min-w-max p-4 text-left text-[12px] font-mono leading-[1.4] text-gray-200 whitespace-pre">{@html formatJson(displayBody(response))}</pre>
-							</ScrollArea>
-						{/if}
-					</div>
-				</TabsContent>
-
-				<TabsContent value="headers" class="mt-4">
-					<div class="rounded-lg border border-slate-700 bg-slate-900 shadow-xl overflow-hidden">
-						<div class="flex items-center justify-between px-4 py-2 bg-slate-800 border-b border-slate-700">
-							<div class="flex items-center gap-2">
-								<div class="w-3 h-3 rounded-full bg-red-500"></div>
-								<div class="w-3 h-3 rounded-full bg-yellow-500"></div>
-								<div class="w-3 h-3 rounded-full bg-green-500"></div>
-							</div>
-							<span class="text-xs text-slate-400 font-mono">headers</span>
-						</div>
-						<ScrollArea class="h-[600px] w-full bg-gray-900" orientation="both">
-							<pre class="block w-full min-w-max p-6 text-left text-[14px] font-mono text-cyan-400 leading-[1.65] whitespace-pre">{resp.headers}</pre>
-						</ScrollArea>
-					</div>
-				</TabsContent>
-
-				<TabsContent value="assertions" class="mt-4">
-					{#if assertionResults.length > 0}
-						<div class="rounded-lg border border-slate-700 bg-slate-900 shadow-xl overflow-hidden">
-							<div class="flex items-center justify-between px-4 py-2 bg-slate-800 border-b border-slate-700">
-								<span class="text-xs text-slate-400 font-mono">assertions</span>
-								<span class="text-xs font-mono {assertionPassedCount === assertionResults.length ? 'text-emerald-400' : 'text-red-400'}">
-									{assertionPassedCount}/{assertionResults.length} passed
-								</span>
-							</div>
-							<ul class="p-3 space-y-2">
-								{#each assertionResults as r, i (`${i}:${r.rule.kind}`)}
-									<li
-										class="flex items-start gap-2 rounded-md border px-3 py-2 text-sm font-mono
-											{r.passed
-												? 'border-emerald-700/60 bg-emerald-950/40 text-emerald-300'
-												: 'border-red-700/60 bg-red-950/40 text-red-300'}"
-									>
-										<span>{r.passed ? 'PASS' : 'FAIL'}</span>
-										<span class="flex-1">
-											{r.rule.name ? `${r.rule.name}: ` : ''}{r.message}
-										</span>
-									</li>
-								{/each}
-							</ul>
-						</div>
-					{:else}
-						<div class="flex h-[300px] items-center justify-center rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/50">
-							<p class="text-sm text-slate-500">No assertions configured. Add rules in the Assertions request tab.</p>
-						</div>
-					{/if}
-				</TabsContent>
-			</Tabs>
-		{:else}
-			<div class="flex h-[400px] items-center justify-center rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/50">
-				<div class="text-center">
-					<svg class="mx-auto h-12 w-12 text-slate-400 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-					</svg>
-					<p class="text-lg font-medium text-slate-600 dark:text-slate-400">No response yet</p>
-					<p class="text-sm text-slate-500 dark:text-slate-500 mt-1">Send a request to see the result</p>
-				</div>
+			<div class="ml-auto flex items-center gap-1">
+				<Button variant="ghost" size="icon" onclick={copyResponse} aria-label="Copy response body" title="Copy response body to clipboard">
+					<Copy class="h-4 w-4" />
+				</Button>
+				<Button variant="ghost" size="icon" onclick={downloadResponse} aria-label="Download response body" title="Download response body">
+					<Download class="h-4 w-4" />
+				</Button>
 			</div>
-		{/if}
-	</CardContent>
-</Card>
+		</div>
+
+		<Tabs value="body" class="min-h-0 flex-1 gap-0">
+			<TabsList class="grid w-full grid-cols-3">
+				<TabsTrigger value="body">Body</TabsTrigger>
+				<TabsTrigger value="headers">Headers</TabsTrigger>
+				<TabsTrigger value="assertions">Assertions</TabsTrigger>
+			</TabsList>
+
+			<TabsContent value="body" class="mt-2 min-h-0 flex-1 flex-col gap-2 data-[state=active]:flex">
+				{#if responseIsJson}
+					<Tabs bind:value={responseViewMode} class="gap-0">
+						<TabsList class="h-7 w-fit">
+							<TabsTrigger value="raw" class="px-3 text-xs">Raw</TabsTrigger>
+							<TabsTrigger value="pretty" class="px-3 text-xs">Pretty</TabsTrigger>
+							<TabsTrigger value="tree" class="px-3 text-xs">Tree</TabsTrigger>
+						</TabsList>
+					</Tabs>
+				{/if}
+				{#if responseIsJson && responseViewMode === 'tree'}
+					<div class="min-h-0 flex-1 overflow-hidden rounded-md border bg-muted/30">
+						<JsonTree value={parsedResponse} />
+					</div>
+				{:else if responseIsJson && responseViewMode === 'raw'}
+					<pre class={panelClass}>{response}</pre>
+				{:else}
+					<pre class={panelClass}>{@html formatJson(displayBody(response))}</pre>
+				{/if}
+			</TabsContent>
+
+			<TabsContent value="headers" class="mt-2 min-h-0 flex-1 flex-col data-[state=active]:flex">
+				<pre class={panelClass}>{resp.headers}</pre>
+			</TabsContent>
+
+			<TabsContent value="assertions" class="mt-2 min-h-0 flex-1 overflow-auto">
+				{#if assertionResults.length > 0}
+					<p class="mb-2 text-xs font-medium {assertionPassedCount === assertionResults.length ? 'text-success' : 'text-destructive'}">
+						{assertionPassedCount}/{assertionResults.length} passed
+					</p>
+					<ul class="space-y-2">
+						{#each assertionResults as r, i (`${i}:${r.rule.kind}`)}
+							<li class="flex items-start gap-2 rounded-md border px-3 py-2 font-mono text-sm {r.passed ? 'text-success' : 'text-destructive'}">
+								<span class="font-semibold">{r.passed ? 'PASS' : 'FAIL'}</span>
+								<span class="flex-1">{r.rule.name ? `${r.rule.name}: ` : ''}{r.message}</span>
+							</li>
+						{/each}
+					</ul>
+				{:else}
+					<p class="text-sm text-muted-foreground">No assertions configured. Add rules in the Assertions request tab.</p>
+				{/if}
+			</TabsContent>
+		</Tabs>
+	{:else}
+		<div class="flex flex-1 items-center justify-center rounded-md border-2 border-dashed">
+			<div class="text-center">
+				<p class="font-medium">No response yet</p>
+				<p class="mt-1 text-sm text-muted-foreground">Send a request to see the result</p>
+			</div>
+		</div>
+	{/if}
+</section>

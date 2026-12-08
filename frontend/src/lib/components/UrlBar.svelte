@@ -4,6 +4,7 @@
 	import { Select, SelectContent, SelectItem, SelectTrigger } from '$lib/components/ui/select';
 	import Send from '@lucide/svelte/icons/send';
 	import Copy from '@lucide/svelte/icons/copy';
+	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import { methodColorClass } from '$lib/format';
 	import { request } from '$lib/state/request.svelte';
 	import { app } from '$lib/state/app.svelte';
@@ -11,9 +12,9 @@
 	const httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 </script>
 
-<div class="flex gap-3">
+<div class="flex gap-2">
 	<Select type="single" bind:value={request.method}>
-		<SelectTrigger class="w-32 font-semibold border-2 hover:border-blue-300 focus:border-blue-500 transition-colors">
+		<SelectTrigger class="w-28 font-semibold" aria-label="HTTP method">
 			<span class={methodColorClass(request.method)}>
 				{request.method || 'GET'}
 			</span>
@@ -35,34 +36,24 @@
 		value={request.url}
 		oninput={(e) => request.setUrl(e.currentTarget.value)}
 		list="url-history"
-		class="flex-1 border-2 hover:border-blue-300 focus:border-blue-500 transition-colors font-mono"
+		class="min-w-0 flex-1 font-mono"
 	/>
 	<datalist id="url-history">
 		{#each app.historyUrls as u (u)}
 			<option value={u}></option>
 		{/each}
 	</datalist>
-	<Button
-		onclick={() => app.send()}
-		disabled={app.isLoading || !request.url || !!request.blockedReason}
-		class="min-w-32 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-semibold shadow-md transition-all transform hover:scale-105"
-	>
+	<Button onclick={() => app.send()} disabled={app.isLoading || !request.url || !!request.blockedReason} class="min-w-28">
 		{#if app.isLoading}
-			<span class="animate-spin mr-2">⟳</span>
-			Sending...
+			<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
+			Sending…
 		{:else}
 			<Send class="mr-2 h-4 w-4" />
-			Send Request
+			Send
 		{/if}
 	</Button>
-	<Button
-		variant="outline"
-		onclick={() => app.copyAsCurl()}
-		disabled={!request.url}
-		class="text-sm"
-		title="Copy the current request as a curl command"
-	>
+	<Button variant="outline" onclick={() => app.copyAsCurl()} disabled={!request.url} title="Copy the current request as a curl command">
 		<Copy class="mr-2 h-4 w-4" />
-		Copy as cURL
+		cURL
 	</Button>
 </div>

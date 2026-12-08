@@ -1,50 +1,34 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
-	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import Clock from '@lucide/svelte/icons/clock';
 	import { getStatusColor, methodColorClass } from '$lib/format';
 	import { app } from '$lib/state/app.svelte';
 </script>
 
-<Card class="shadow-lg border-slate-200 dark:border-slate-800">
-	<CardHeader class="bg-gradient-to-r from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-800">
-		<div class="flex items-center justify-between">
-			<CardTitle class="flex items-center gap-2 text-lg">
-				<Clock class="h-4 w-4 text-blue-600" />
-				History
-			</CardTitle>
-			<Button variant="outline" size="sm" onclick={() => app.clearHistory()} class="text-xs">
-				Clear
-			</Button>
-		</div>
-	</CardHeader>
-	<CardContent class="pt-4">
-		<ul class="divide-y divide-slate-200 dark:divide-slate-800">
-			{#each app.history as entry (`${entry.method} ${entry.url}`)}
-				<li>
-					<button
-						class="w-full flex items-center gap-3 px-2 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 rounded transition-colors"
-						onclick={() => app.restoreHistory(entry)}
-						title="Restore request"
-					>
-						<span class="w-14 shrink-0 text-center text-xs font-bold py-0.5 rounded">
-							<span class={methodColorClass(entry.method)}>
-								{entry.method}
-							</span>
-						</span>
-						<span class="flex-1 truncate font-mono text-sm text-slate-700 dark:text-slate-300">{entry.url}</span>
-						{#if entry.outcome}
-							{#if entry.outcome.status === 'error'}
-								<span class="shrink-0 rounded px-1.5 py-0.5 text-xs font-bold bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300" title="No response received">error</span>
-							{:else}
-								<span class={`shrink-0 rounded px-1.5 py-0.5 text-xs ${getStatusColor(entry.outcome.status)}`}>{entry.outcome.status}</span>
-							{/if}
-							<span class="text-xs text-slate-400 shrink-0">{entry.outcome.elapsedMs} ms</span>
-						{/if}
-						<span class="text-xs text-slate-400 shrink-0">{new Date(entry.timestamp).toLocaleTimeString()}</span>
-					</button>
-				</li>
-			{/each}
-		</ul>
-	</CardContent>
-</Card>
+<div class="space-y-1">
+	{#each app.history as entry (`${entry.method} ${entry.url}`)}
+		<button
+			class="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-accent"
+			onclick={() => app.restoreHistory(entry)}
+			title={`Restore ${entry.method} ${entry.url}`}
+		>
+			<span class="flex items-center gap-2">
+				<span class={`text-[11px] font-bold ${methodColorClass(entry.method)}`}>{entry.method}</span>
+				{#if entry.outcome}
+					{#if entry.outcome.status === 'error'}
+						<span class="rounded bg-destructive px-1.5 text-[11px] font-semibold text-destructive-foreground" title="No response received">error</span>
+					{:else}
+						<span class={`rounded px-1.5 text-[11px] ${getStatusColor(entry.outcome.status)}`}>{entry.outcome.status}</span>
+					{/if}
+					<span class="text-[11px] text-muted-foreground">{entry.outcome.elapsedMs} ms</span>
+				{/if}
+				<span class="ml-auto text-[11px] text-muted-foreground">{new Date(entry.timestamp).toLocaleTimeString()}</span>
+			</span>
+			<span class="truncate font-mono text-xs">{entry.url}</span>
+		</button>
+	{:else}
+		<p class="text-xs text-muted-foreground">Sent requests appear here.</p>
+	{/each}
+	{#if app.history.length > 0}
+		<Button variant="ghost" size="sm" class="mt-1 h-7 w-full text-xs" onclick={() => app.clearHistory()}>Clear history</Button>
+	{/if}
+</div>

@@ -56,49 +56,49 @@
 
 	function highlightClass(entry: TreeEntry): string {
 		if (!searching) return '';
-		if (entry.index === currentMatchEntry) return 'bg-yellow-400/30';
-		if (matchSet.has(entry.index)) return 'bg-yellow-400/10';
+		if (entry.index === currentMatchEntry) return 'bg-warning/30';
+		if (matchSet.has(entry.index)) return 'bg-warning/10';
 		return '';
 	}
 </script>
 
 <div class="flex flex-col h-full">
-	<div class="flex items-center gap-2 border-b border-slate-700 px-3 py-1.5">
-		<Search class="h-3.5 w-3.5 text-slate-400" />
+	<div class="flex items-center gap-2 border-b px-3 py-1.5">
+		<Search class="h-3.5 w-3.5 text-muted-foreground" />
 		<input
 			type="text"
 			placeholder="Search keys & values"
 			value={searchInput}
 			oninput={(e) => setSearch(e.currentTarget.value)}
-			class="flex-1 bg-transparent text-xs font-mono text-slate-200 placeholder:text-slate-500 outline-none"
+			class="flex-1 bg-transparent text-xs font-mono text-foreground placeholder:text-muted-foreground outline-none"
 		/>
 		{#if searching}
-			<span class="text-[10px] font-mono text-slate-400">
+			<span class="text-[10px] font-mono text-muted-foreground">
 				{search.matches.length ? `${currentMatch + 1}/${search.matches.length}` : '0/0'}
 			</span>
-			<button onclick={() => goToMatch(-1)} class="text-slate-400 hover:text-white" title="Previous match">
+			<button onclick={() => goToMatch(-1)} class="text-muted-foreground hover:text-foreground" title="Previous match">
 				<ChevronDown class="h-3.5 w-3.5 rotate-180" />
 			</button>
-			<button onclick={() => goToMatch(1)} class="text-slate-400 hover:text-white" title="Next match">
+			<button onclick={() => goToMatch(1)} class="text-muted-foreground hover:text-foreground" title="Next match">
 				<ChevronDown class="h-3.5 w-3.5" />
 			</button>
-			<button onclick={() => setSearch('')} class="text-slate-400 hover:text-white" title="Clear search">
+			<button onclick={() => setSearch('')} class="text-muted-foreground hover:text-foreground" title="Clear search">
 				<X class="h-3.5 w-3.5" />
 			</button>
 		{/if}
 	</div>
 	<div class="flex-1 overflow-auto p-2 font-mono text-[12px] leading-[1.5]">
 		{#if entries.length === 0}
-			<p class="p-3 text-xs text-slate-500">(empty)</p>
+			<p class="p-3 text-xs text-muted-foreground">(empty)</p>
 		{:else}
 			{#each visible as entry (entry.id)}
 				<button
 					id={entry.index === currentMatchEntry ? 'json-tree-current-match' : undefined}
 					onclick={() => toggle(entry)}
-					class="flex w-full items-center gap-1 rounded px-1 text-left hover:bg-slate-800/60 {entry.isLeaf ? 'cursor-default' : 'cursor-pointer'} {highlightClass(entry)}"
+					class="flex w-full items-center gap-1 rounded px-1 text-left hover:bg-accent {entry.isLeaf ? 'cursor-default' : 'cursor-pointer'} {highlightClass(entry)}"
 					style="padding-left: {entry.depth * 16 + 4}px"
 				>
-					<span class="w-4 shrink-0 text-slate-500">
+					<span class="w-4 shrink-0 text-muted-foreground">
 						{#if !entry.isLeaf}
 							{#if isExpanded(entry)}
 								<ChevronDown class="h-3.5 w-3.5" />
@@ -108,17 +108,17 @@
 						{/if}
 					</span>
 					{#if entry.hasKey}
-						<span class="text-sky-300">{entry.key === '' ? '""' : entry.key}</span>
-						<span class="text-slate-500">:</span>
+						<span class="text-info">{entry.key === '' ? '""' : entry.key}</span>
+						<span class="text-muted-foreground">:</span>
 					{/if}
 					<span
 						class={entry.isLeaf
 							? typeof entry.value === 'string'
-								? 'text-emerald-300'
+								? 'text-success'
 								: entry.value === null
-									? 'text-slate-500'
-									: 'text-amber-300'
-							: 'text-slate-400'}
+									? 'text-muted-foreground'
+									: 'text-warning'
+							: 'text-muted-foreground'}
 					>{formatValue(entry.value)}</span>
 				</button>
 			{/each}

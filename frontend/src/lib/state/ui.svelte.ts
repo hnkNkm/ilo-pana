@@ -29,11 +29,18 @@ export class UiState {
 	sidebarOpen = $state(read(SIDEBAR_KEY) !== 'false');
 	saveDialogOpen = $state(false);
 	environmentDialogOpen = $state(false);
+	/** Environment loaded into the editor dialog ('' = a new one). */
+	environmentEditTarget = $state('');
 
 	setTheme(theme: ThemePreference) {
 		this.theme = theme;
 		write(THEME_KEY, theme);
 		this.applyTheme();
+	}
+
+	openEnvironmentEditor(name: string) {
+		this.environmentEditTarget = name;
+		this.environmentDialogOpen = true;
 	}
 
 	toggleSidebar() {

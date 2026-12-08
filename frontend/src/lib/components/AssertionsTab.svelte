@@ -27,11 +27,11 @@
 	}
 </script>
 
-<p class="text-xs text-slate-500 dark:text-slate-400">
+<p class="text-xs text-muted-foreground">
 	Rules run against the response after each send. JSON paths use dot notation, e.g. data.items[0].name.
 </p>
 {#if request.assertionError}
-	<p class="text-xs text-red-600 dark:text-red-400">{request.assertionError}</p>
+	<p class="text-xs text-destructive">{request.assertionError}</p>
 {/if}
 <div class="space-y-2">
 	{#each request.assertionRules as rule (rule.id)}

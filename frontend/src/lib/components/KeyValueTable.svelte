@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
+	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Input } from '$lib/components/ui/input';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -59,11 +60,9 @@
 	{#each rows as row (row.id)}
 		<div class="flex gap-2 items-center">
 			{#if showEnabled}
-				<input
-					type="checkbox"
+				<Checkbox
 					checked={row.enabled ?? true}
-					onchange={(e) => toggle(row, e.currentTarget.checked)}
-					class="h-4 w-4 shrink-0"
+					onCheckedChange={(v) => toggle(row, v === true)}
 					aria-label={`Enable ${rowLabel}`}
 					title={`Enable / disable this ${rowLabel}`}
 				/>

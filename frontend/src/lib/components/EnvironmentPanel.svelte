@@ -1,142 +1,27 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
-	import { extractErrorMessage } from '$lib/format';
-	import KeyValueTable from '$lib/components/KeyValueTable.svelte';
-	import { ensureRowIds, type KeyValueRow } from '$lib/rows';
+	import Plus from '@lucide/svelte/icons/plus';
 	import { app } from '$lib/state/app.svelte';
 	import { request } from '$lib/state/request.svelte';
-	import { deleteEnvironment, getEnvironment, saveEnvironment } from '$lib/app-client';
-
-	let envName = $state('');
-	let envVars = $state<KeyValueRow[]>([]);
-	let envError = $state('');
-	let envMessage = $state('');
-
-	async function loadEnvironmentForEdit(name: string) {
-		envError = '';
-		envMessage = '';
-		try {
-			const env = await getEnvironment(name);
-			envName = env.name;
-			envVars = env.variables
-				? ensureRowIds(Object.entries(env.variables).map(([key, value]) => ({ key, value })))
-				: [];
-		} catch (e) {
-			envError = extractErrorMessage(e);
-		}
-	}
-
-	async function saveEnv() {
-		envError = '';
-		envMessage = '';
-		const name = envName.trim();
-		if (!name) {
-			envError = 'Enter an environment name.';
-			return;
-		}
-		const varsMap: Record<string, string> = {};
-		for (const v of envVars) {
-			if (v.key?.trim()) varsMap[v.key.trim()] = v.value ?? '';
-		}
-		try {
-			await saveEnvironment(name, varsMap);
-			envMessage = `Saved environment "${name}".`;
-			void app.refreshEnvironments();
-		} catch (e) {
-			envError = extractErrorMessage(e);
-		}
-	}
-
-	async function removeEnv(name: string) {
-		envError = '';
-		envMessage = '';
-		try {
-			await deleteEnvironment(name);
-			if (envName === name) {
-				envName = '';
-				envVars = [];
-			}
-			void app.refreshEnvironments();
-		} catch (e) {
-			envError = extractErrorMessage(e);
-		}
-	}
+	import { ui } from '$lib/state/ui.svelte';
 </script>
 
-<Card class="shadow-lg border-slate-200 dark:border-slate-800">
-	<CardHeader class="bg-gradient-to-r from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-800">
-		<CardTitle class="flex items-center gap-2 text-lg">
-			<svg class="h-4 w-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3.75 21h16.5M4.5 3h15M5.25 3v18m13.5-18v18M9 6.75h1.5m-1.5 3h1.5m-1.5 3h1.5m3-6H15m-1.5 3H15m-1.5 3H15M9 21v-3.375c0-.621.504-1.125 1.125-1.125h3.75c.621 0 1.125.504 1.125 1.125V21" />
-			</svg>
-			Environments
-		</CardTitle>
-		<CardDescription>
-			{'Environment variables are merged into {{VAR}} expansion when a request is sent.'}
-		</CardDescription>
-	</CardHeader>
-	<CardContent class="pt-4 space-y-3">
-		<!-- Editor -->
-		<div class="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-2">
-			<div class="flex items-center gap-2">
-				<Label for="env-name-input" class="whitespace-nowrap text-sm">Name</Label>
-				<Input
-					id="env-name-input"
-					type="text"
-					placeholder="e.g. dev"
-					bind:value={envName}
-					class="w-40 font-mono"
-				/>
-				<Button variant="outline" size="sm" class="text-xs" onclick={saveEnv} title="Save or update this environment">
-					Save Environment
-				</Button>
-				{#if envName}
-					<Button variant="outline" size="sm" class="text-xs text-red-600 hover:text-red-700" onclick={() => removeEnv(envName.trim())} title="Delete this environment">
-						Delete
-					</Button>
-				{/if}
-			</div>
-			<KeyValueTable
-				bind:rows={envVars}
-				keyPlaceholder="Variable name"
-				valuePlaceholder={'Value ({{NAME}} is replaced with this)'}
-				addLabel="Add variable"
-				rowLabel="variable"
-				compact
-				mono
-			/>
-			{#if envError}
-				<p class="text-xs text-red-600 dark:text-red-400">{envError}</p>
+<div class="space-y-1">
+	{#each app.environments as name (name)}
+		<div class="flex items-center gap-1 rounded-md px-2 py-1 hover:bg-accent">
+			<span class="min-w-0 flex-1 truncate font-mono text-sm" title={name}>{name}</span>
+			{#if name === request.environment}
+				<Badge variant="outline" class="border-success text-[10px] text-success">active</Badge>
+			{:else}
+				<Button variant="ghost" size="sm" class="h-6 px-2 text-xs" onclick={() => (request.environment = name)} title="Use this environment for requests">Use</Button>
 			{/if}
-			{#if envMessage}
-				<p class="text-xs text-green-600 dark:text-green-400">{envMessage}</p>
-			{/if}
+			<Button variant="ghost" size="sm" class="h-6 px-2 text-xs" onclick={() => ui.openEnvironmentEditor(name)} title="Edit environment">Edit</Button>
 		</div>
-
-		<!-- List -->
-		{#if app.environments.length > 0}
-			<ul class="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
-				{#each app.environments as name (name)}
-					<li class="flex items-center gap-2 px-3 py-2">
-						<span class="font-mono text-sm text-slate-700 dark:text-slate-200 flex-1">
-							{name}
-							{#if name === request.environment}
-								<Badge variant="outline" class="ml-2 text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">active</Badge>
-							{/if}
-						</span>
-						<Button variant="ghost" size="sm" class="text-xs" onclick={() => loadEnvironmentForEdit(name)} title="Edit environment">
-							Edit
-						</Button>
-						<Button variant="ghost" size="sm" class="text-xs text-emerald-600 hover:text-emerald-700" onclick={() => (request.environment = name)} title="Use this environment for requests">
-							Use
-						</Button>
-					</li>
-				{/each}
-			</ul>
-		{/if}
-	</CardContent>
-</Card>
+	{:else}
+		<p class="text-xs text-muted-foreground">{'Named sets of variables merged into {{VAR}} expansion.'}</p>
+	{/each}
+	<Button variant="outline" size="sm" class="mt-1 h-7 w-full text-xs" onclick={() => ui.openEnvironmentEditor('')}>
+		<Plus class="mr-1 h-3.5 w-3.5" /> New environment
+	</Button>
+</div>

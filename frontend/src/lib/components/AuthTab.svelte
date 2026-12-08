@@ -38,12 +38,12 @@
 		<Input type="password" placeholder="Token" aria-label="Token" bind:value={request.authToken} class="font-mono" />
 	{/if}
 	{#if request.authNeedsReentry}
-		<p class="text-xs text-amber-600 dark:text-amber-400">
+		<p class="text-xs text-warning">
 			{request.authType === 'basic' ? 'Password' : 'Token'} is not stored with saved or restored requests. Re-enter it to authenticate.
 		</p>
 	{/if}
 	{#if request.authType !== 'none'}
-		<div class="rounded-md bg-slate-100 dark:bg-slate-800 px-3 py-2 font-mono text-xs text-slate-600 dark:text-slate-300 break-all">
+		<div class="rounded-md bg-muted px-3 py-2 font-mono text-xs text-muted-foreground break-all">
 			{authPreview()}
 		</div>
 	{/if}
