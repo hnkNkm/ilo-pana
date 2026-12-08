@@ -111,7 +111,7 @@ func TestFileStorageDelete(t *testing.T) {
 	if err := fs.Delete("api"); err != nil {
 		t.Fatalf("Delete failed: %v", err)
 	}
-	if _, err := fs.Load("api"); !IsNotExist(err) {
+	if _, err := fs.Load("api"); !jsonstore.IsNotFound(err) {
 		t.Fatalf("expected not-exist error after delete, got %v", err)
 	}
 }

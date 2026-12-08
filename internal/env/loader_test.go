@@ -173,33 +173,6 @@ PORT=8080 # Default port
 	}
 }
 
-func TestLoader_Merge(t *testing.T) {
-	loader := NewLoader()
-
-	// Set initial variables
-	loader.Merge(map[string]string{
-		"KEY1": "value1",
-		"KEY2": "value2",
-	})
-
-	// Merge more variables, including overwrite
-	loader.Merge(map[string]string{
-		"KEY2": "new_value2",
-		"KEY3": "value3",
-	})
-
-	expected := map[string]string{
-		"KEY1": "value1",
-		"KEY2": "new_value2",
-		"KEY3": "value3",
-	}
-
-	got := loader.GetVariables()
-	if !reflect.DeepEqual(got, expected) {
-		t.Errorf("After Merge() = %v, want %v", got, expected)
-	}
-}
-
 func TestProcessValue(t *testing.T) {
 	tests := []struct {
 		name  string

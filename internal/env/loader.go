@@ -90,19 +90,6 @@ func (l *Loader) GetVariables() map[string]string {
 	return result
 }
 
-// Get retrieves a single variable
-func (l *Loader) Get(key string) (string, bool) {
-	value, ok := l.variables[key]
-	return value, ok
-}
-
-// Merge adds variables from another map, overwriting existing ones
-func (l *Loader) Merge(vars map[string]string) {
-	for k, v := range vars {
-		l.variables[k] = v
-	}
-}
-
 // parseLine parses a single line from an env file
 func parseLine(line string) (string, string, error) {
 	// Handle export prefix (common in .env files)

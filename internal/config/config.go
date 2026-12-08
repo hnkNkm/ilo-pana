@@ -59,7 +59,6 @@ type Config struct {
 	Timeout        time.Duration
 	Verbose        bool
 	Variables      map[string]string
-	EnvFile        string
 	SessionName    string
 	SessionDir     string // session directory override; "" = ~/.ilo-pana/sessions
 	SessionNew     bool
@@ -275,7 +274,6 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 		Timeout:        *flags.timeout,
 		Verbose:        *flags.verbose,
 		Variables:      allVars,
-		EnvFile:        envFilePath,
 		SessionName:    *flags.sessionName,
 		SessionNew:     *flags.sessionNew,
 		SessionHeaders: *flags.sessionHeaders,

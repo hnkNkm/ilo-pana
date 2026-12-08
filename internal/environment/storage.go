@@ -75,8 +75,3 @@ func (fs *FileStorage) Delete(name string) error {
 func (fs *FileStorage) List() ([]string, error) {
 	return fs.store.List()
 }
-
-// IsNotExist returns true if the error indicates an environment doesn't exist.
-func IsNotExist(err error) bool {
-	return jsonstore.IsNotFound(err)
-}

@@ -168,15 +168,6 @@ func appendStep(out []any, v any, seg segment) []any {
 	return out
 }
 
-func hasWildcard(segments []segment) bool {
-	for _, s := range segments {
-		if s.wildcard {
-			return true
-		}
-	}
-	return false
-}
-
 // decodeJSON parses body as a single JSON document. Numbers are kept as
 // json.Number so large integers and decimals are not rounded through float64.
 func decodeJSON(body string) (any, error) {

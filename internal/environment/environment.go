@@ -4,11 +4,7 @@
 // when a request is sent.
 package environment
 
-import (
-	"encoding/json"
-	"fmt"
-	"time"
-)
+import "time"
 
 // Environment is a named set of variables.
 type Environment struct {
@@ -16,22 +12,4 @@ type Environment struct {
 	Variables map[string]string `json:"variables"`
 	Created   time.Time         `json:"created"`
 	Updated   time.Time         `json:"updated"`
-}
-
-// ToJSON serializes the environment to indented JSON.
-func (e *Environment) ToJSON() (string, error) {
-	data, err := json.MarshalIndent(e, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("failed to encode environment: %w", err)
-	}
-	return string(data), nil
-}
-
-// UnmarshalJSON parses an environment from a JSON string.
-func UnmarshalJSON(data string) (*Environment, error) {
-	var e Environment
-	if err := json.Unmarshal([]byte(data), &e); err != nil {
-		return nil, fmt.Errorf("invalid environment JSON: %w", err)
-	}
-	return &e, nil
 }

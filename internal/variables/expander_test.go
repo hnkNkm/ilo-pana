@@ -91,7 +91,14 @@ func TestExpander_Expand(t *testing.T) {
 	}
 }
 
-func TestExpander_ExpandWithWarnings(t *testing.T) {
+// expandWithWarnings collects the undefined-variable report of ExpandReport.
+func expandWithWarnings(e *Expander, input string) (string, []string) {
+	var warnings []string
+	result := e.ExpandReport(input, func(name string) { warnings = append(warnings, "undefined variable: "+name) })
+	return result, warnings
+}
+
+func TestExpander_ExpandReport(t *testing.T) {
 	tests := []struct {
 		name         string
 		input        string
@@ -134,22 +141,21 @@ func TestExpander_ExpandWithWarnings(t *testing.T) {
 			expander := New()
 			expander.SetAll(tt.variables)
 
-			gotResult, gotWarnings := expander.ExpandWithWarnings(tt.input)
+			gotResult, gotWarnings := expandWithWarnings(expander, tt.input)
 			if gotResult != tt.wantResult {
-				t.Errorf("ExpandWithWarnings() result = %v, want %v", gotResult, tt.wantResult)
+				t.Errorf("ExpandReport() result = %v, want %v", gotResult, tt.wantResult)
 			}
 
 			if !reflect.DeepEqual(gotWarnings, tt.wantWarnings) {
-				t.Errorf("ExpandWithWarnings() warnings = %v, want %v", gotWarnings, tt.wantWarnings)
+				t.Errorf("ExpandReport() warnings = %v, want %v", gotWarnings, tt.wantWarnings)
 			}
 		})
 	}
 }
 
-func TestExpander_ExpandHeaders(t *testing.T) {
+func TestExpander_ExpandHeadersReport(t *testing.T) {
 	expander := New()
-	expander.Set("TOKEN", "bearer-abc123")
-	expander.Set("VERSION", "v2")
+	expander.SetAll(map[string]string{"TOKEN": "bearer-abc123", "VERSION": "v2"})
 
 	headers := map[string]string{
 		"Authorization": "Bearer {{TOKEN}}",
@@ -163,10 +169,10 @@ func TestExpander_ExpandHeaders(t *testing.T) {
 		"Content-Type":  "application/json",
 	}
 
-	result := expander.ExpandHeaders(headers)
+	result := expander.ExpandHeadersReport(headers, nil)
 
 	if !reflect.DeepEqual(result, expected) {
-		t.Errorf("ExpandHeaders() = %v, want %v", result, expected)
+		t.Errorf("ExpandHeadersReport() = %v, want %v", result, expected)
 	}
 }
 
@@ -276,7 +282,7 @@ func TestIsValidVariableName(t *testing.T) {
 func TestNewIsolated_IgnoresProcessEnvironment(t *testing.T) {
 	t.Setenv("ILO_TEST_SECRET", "s3cret")
 	e := NewIsolated()
-	e.Set("OWN", "mine")
+	e.SetAll(map[string]string{"OWN": "mine"})
 
 	if got := e.Expand("{{OWN}} {{ILO_TEST_SECRET}}"); got != "mine {{ILO_TEST_SECRET}}" {
 		t.Errorf("Expand() = %q, isolated expander must not read the environment", got)
@@ -291,7 +297,7 @@ func TestNew_EnvFallbackCountsEmptyValuesAsDefined(t *testing.T) {
 	t.Setenv("ILO_TEST_SET", "x")
 	e := New()
 
-	got, warnings := e.ExpandWithWarnings("a={{ILO_TEST_EMPTY}} b={{ILO_TEST_SET}} c={{ILO_TEST_UNSET_XYZ}}")
+	got, warnings := expandWithWarnings(e, "a={{ILO_TEST_EMPTY}} b={{ILO_TEST_SET}} c={{ILO_TEST_UNSET_XYZ}}")
 	if got != "a= b=x c={{ILO_TEST_UNSET_XYZ}}" {
 		t.Errorf("result = %q", got)
 	}
@@ -302,7 +308,7 @@ func TestNew_EnvFallbackCountsEmptyValuesAsDefined(t *testing.T) {
 
 func TestExpandReportAndUndefinedSet(t *testing.T) {
 	e := NewIsolated()
-	e.Set("A", "1")
+	e.SetAll(map[string]string{"A": "1"})
 
 	var undefined UndefinedSet
 	if w := undefined.Warning(); w != "" {

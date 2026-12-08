@@ -51,8 +51,8 @@ func TestLoadNotFound(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for missing environment")
 	}
-	if !IsNotExist(err) {
-		t.Fatalf("expected IsNotExist, got: %v", err)
+	if !jsonstore.IsNotFound(err) {
+		t.Fatalf("expected not-found error, got: %v", err)
 	}
 }
 
@@ -93,10 +93,10 @@ func TestDelete(t *testing.T) {
 	if err := fs.Delete("dev"); err != nil {
 		t.Fatalf("Delete failed: %v", err)
 	}
-	if _, err := fs.Load("dev"); !IsNotExist(err) {
+	if _, err := fs.Load("dev"); !jsonstore.IsNotFound(err) {
 		t.Fatalf("expected not found after delete, got: %v", err)
 	}
-	if err := fs.Delete("dev"); !IsNotExist(err) {
+	if err := fs.Delete("dev"); !jsonstore.IsNotFound(err) {
 		t.Fatalf("expected not found on double delete, got: %v", err)
 	}
 }

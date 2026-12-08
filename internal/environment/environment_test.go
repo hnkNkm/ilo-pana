@@ -1,6 +1,7 @@
 package environment
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -22,13 +23,13 @@ func TestEnvironmentMarshalUnmarshal(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			encoded, err := tt.env.ToJSON()
+			encoded, err := json.Marshal(tt.env)
 			if err != nil {
-				t.Fatalf("ToJSON failed: %v", err)
+				t.Fatalf("Marshal failed: %v", err)
 			}
-			decoded, err := UnmarshalJSON(encoded)
-			if err != nil {
-				t.Fatalf("UnmarshalJSON failed: %v", err)
+			var decoded Environment
+			if err := json.Unmarshal(encoded, &decoded); err != nil {
+				t.Fatalf("Unmarshal failed: %v", err)
 			}
 			if decoded.Name != tt.env.Name {
 				t.Errorf("name mismatch: got %q want %q", decoded.Name, tt.env.Name)
@@ -42,11 +43,5 @@ func TestEnvironmentMarshalUnmarshal(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestUnmarshalJSONInvalid(t *testing.T) {
-	if _, err := UnmarshalJSON("not json"); err == nil {
-		t.Fatal("expected error for invalid JSON")
 	}
 }

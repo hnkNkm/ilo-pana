@@ -36,11 +36,6 @@ func NewIsolated() *Expander {
 	return &Expander{variables: make(map[string]string)}
 }
 
-// Set adds or updates a variable
-func (e *Expander) Set(key, value string) {
-	e.variables[key] = value
-}
-
 // SetAll adds multiple variables at once
 func (e *Expander) SetAll(vars map[string]string) {
 	for k, v := range vars {
@@ -84,22 +79,8 @@ func (e *Expander) ExpandReport(input string, report func(name string)) string {
 	})
 }
 
-// ExpandWithWarnings expands variables and collects warnings for undefined variables
-func (e *Expander) ExpandWithWarnings(input string) (string, []string) {
-	var warnings []string
-	result := e.ExpandReport(input, func(name string) {
-		warnings = append(warnings, "undefined variable: "+name)
-	})
-	return result, warnings
-}
-
-// ExpandHeaders expands variables in header values
-func (e *Expander) ExpandHeaders(headers map[string]string) map[string]string {
-	return e.ExpandHeadersReport(headers, nil)
-}
-
-// ExpandHeadersReport is ExpandHeaders that reports undefined variables like
-// ExpandReport. Headers are visited in sorted key order so the report order
+// ExpandHeadersReport expands variables in header values and reports
+// undefined variables like ExpandReport (report may be nil). Headers are visited in sorted key order so the report order
 // is deterministic.
 func (e *Expander) ExpandHeadersReport(headers map[string]string, report func(name string)) map[string]string {
 	expanded := make(map[string]string, len(headers))

@@ -89,8 +89,8 @@ Release: push a `v*` tag; `.github/workflows/release.yml` runs GoReleaser v2 (`.
 
 - **Errors**: wrap with `fmt.Errorf("context: %w", err)`. Sentinels and helpers:
   - `config.ErrUsage`: `main.go` exits 2 and prints nothing more (the flag package already printed usage).
-  - `jsonstore.ErrNotFound` with `jsonstore.IsNotFound`; `collection.IsNotExist` and `environment.IsNotExist` delegate to it.
-  - `session.IsNotExist` delegates to `jsonstore.IsNotFound` too; `jsonstore.ErrInvalidName` / `ErrNameConflict` mark rejected names.
+  - `jsonstore.ErrNotFound` with `jsonstore.IsNotFound` (storages return it wrapped; use it directly, there are no per-package wrappers except `session.IsNotExist`).
+  - `session.IsNotExist` delegates to `jsonstore.IsNotFound`; `jsonstore.ErrInvalidName` / `ErrNameConflict` mark rejected names.
   - Other errors are plain `fmt.Errorf`; there are no custom error types.
 - **Constructors** are `NewX` (`NewApp`, `NewManager`, `NewFileStorage`, `NewRequestExecutor(environments)`, `NewCollectionService(storage, clock)`); `client.New`, `variables.New`, `response.New` and `jsonstore.New[T](dir, kind)` follow the same idea.
 - **Variable expansion** `{{VAR}}` (regex `[a-zA-Z_][a-zA-Z0-9_]*`, spaces allowed). Undefined variables stay as literal `{{X}}`.
@@ -143,7 +143,7 @@ Release: push a `v*` tag; `.github/workflows/release.yml` runs GoReleaser v2 (`.
 - **CLI arguments** (`config.ParseWith`): flags may appear before and after the URL (curl style; `--` ends flags); extra positionals are a usage error (exit 2). Flags: `-X -d -H -var -timeout -v --env-file --session --session-new --session-save-headers --fail --version -h`. `-d` implies POST and sets `Content-Type` (JSON if valid, else form-urlencoded) unless `-H` gives one. An explicit `--env-file` must exist; the implicit `./.env` is optional. `-H 'Host: x'` sets `req.Host`; header names differing only in case: last wins (CLI warns). `-timeout` must not be negative. `--fail` exits 1 on HTTP ≥ 400. Exit codes: 0 for help/version, 2 for usage errors, 1 for other errors. `cmd/ilo-pana.run()` holds the logic (testable); `version/commit/date` vars are set by GoReleaser ldflags.
 - **Sessions**: `--session NAME` creates a missing session on first save; `--session-new` (`RequestParams.SessionNew`) discards the stored one; a corrupt file is an error (file untouched) suggesting `--session-new`. A recording `http.CookieJar` wrapper journals every `SetCookies` (including redirect hops); `Save` merges that journal into the file (Max-Age/Expires, deletions, expired pruning, host-only flag). The directory is injectable (`Config.SessionDir`, `RequestExecutor.SessionDir`).
 - **`session clear` accepts `-f`, `-y` or `--force`.** Its flags (and `session show -v/--verbose`) must precede the name: `ilo-pana session clear --force <name>`, because each uses its own `flag.FlagSet` and `flag` stops at the first non-flag (`commands/session.go`: `fs.Parse(args)` then `fs.Arg(0)`).
-- Unused exports remain in `env.LoadMultiple`, `Loader.Merge`, `Loader.Get` and `Expander.Set`. `Config.Variables` and `Config.EnvFile` are set but never read.
+- `Config.Variables` is set (CLI and `service.RequestExecutor`) but never read. `deadcode ./...` (in the Nix shell) lists unreachable functions; `assertion.Kinds` is intentionally unused until the UI consumes it.
 - **CLI body reading is unbounded** (`response.Handler.Process`); only `ProcessToStruct` (GUI) enforces the 10 MB limit.
 - `config.Methods` is the single method list (`-X` help and `request.ValidMethods`); it includes TRACE and CONNECT.
 - **Release/CI**: `release.yml` pins Go `1.21` (go.mod is 1.24.0). GoReleaser builds the CLI only (`CGO_ENABLED=0`, linux/darwin/windows × amd64/arm64). Its ldflags `-X main.version/commit/date` target variables that don't exist, and the archive lists `LICENSE*` but no LICENSE file exists.
