@@ -6,6 +6,7 @@
 	import KeyValueTable from '$lib/components/KeyValueTable.svelte';
 	import AuthTab from '$lib/components/AuthTab.svelte';
 	import AssertionsTab from '$lib/components/AssertionsTab.svelte';
+	import CapturesTab from '$lib/components/CapturesTab.svelte';
 	import BodyTab from '$lib/components/BodyTab.svelte';
 	import { request } from '$lib/state/request.svelte';
 	import { ui } from '$lib/state/ui.svelte';
@@ -39,7 +40,7 @@
 	<OptionsBar />
 
 	<Tabs bind:value={() => shownTab, (v) => (ui.requestTab = v)} class="w-full">
-		<TabsList class="grid w-full grid-cols-6">
+		<TabsList class="grid w-full grid-cols-7">
 			<TabsTrigger value="params">Params{@render count(request.paramCount)}</TabsTrigger>
 			<TabsTrigger value="headers">Headers{@render count(request.headerCount)}</TabsTrigger>
 			<TabsTrigger value="auth">
@@ -51,6 +52,7 @@
 			</TabsTrigger>
 			<TabsTrigger value="variables">Variables{@render count(request.variableCount)}</TabsTrigger>
 			<TabsTrigger value="assertions">Assertions{@render count(request.assertionCount)}</TabsTrigger>
+			<TabsTrigger value="captures">Captures{@render count(request.captureCount)}</TabsTrigger>
 			<TabsTrigger value="body" disabled={request.method === 'HEAD'}>Body</TabsTrigger>
 		</TabsList>
 
@@ -100,6 +102,10 @@
 
 		<TabsContent value="assertions" class="space-y-2">
 			<AssertionsTab />
+		</TabsContent>
+
+		<TabsContent value="captures" class="space-y-2">
+			<CapturesTab />
 		</TabsContent>
 
 		<TabsContent value="body">

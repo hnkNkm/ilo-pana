@@ -2,6 +2,7 @@
 // can never show parts of one result next to parts of another.
 
 import type { AssertionResult } from './app-client';
+import type { CaptureResultInfo, CaptureTarget } from './captures';
 
 export const EMPTY_BODY_PLACEHOLDER = '(empty response body)';
 
@@ -105,6 +106,10 @@ export type LastResult =
 			redirects: HopInfo[];
 			cookies: CookieInfo[];
 			assertionResults: AssertionResult[];
+			/** One outcome per capture rule, in rule order. */
+			captures: CaptureResultInfo[];
+			/** Where the captured values were written; null when none were, or writing failed. */
+			capturedTo: CaptureTarget | null;
 	  }
 	| { kind: 'error'; message: string }
 	/** The user cancelled the request: a neutral state, not an error. */
@@ -151,7 +156,7 @@ export function downloadInfo(contentType: string, isBinary = false): DownloadInf
 	return { extension: 'txt', mime: 'text/plain' };
 }
 
-export function responseResult(data: ResponseLike, assertionResults: AssertionResult[]): LastResult {
+export function responseResult(data: ResponseLike, assertionResults: AssertionResult[], captures: CaptureResultInfo[] = []): LastResult {
 	return {
 		kind: 'response',
 		statusCode: data.statusCode,
@@ -172,6 +177,8 @@ export function responseResult(data: ResponseLike, assertionResults: AssertionRe
 		redirects: data.redirects ?? [],
 		cookies: data.cookies ?? [],
 		assertionResults,
+		captures,
+		capturedTo: null,
 	};
 }
 

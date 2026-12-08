@@ -19,16 +19,18 @@
 //     intentional.
 
 import { inferRawType, type RawType } from './body-types';
+import type { DraftCapture } from './captures';
 import { clampMaxRedirects, clampTimeoutSec, MAX_REDIRECTS_DEFAULT } from './request-rules';
 import { isSensitiveHeader } from './sensitive-headers';
 
 // Version 2 added `auth`, version 3 the transport options, version 4 the
-// enabled flag of headers and variables and the raw body type. Older entries
-// load with defaults (the raw type is inferred from Content-Type and body);
+// enabled flag of headers and variables and the raw body type, version 5 the
+// capture rules. Older entries load with defaults (the raw type is inferred
+// from Content-Type and body);
 // deserializeDraft always returns the current version.
 // `sessionNew` is deliberately not part of a draft: "new session" resets the
 // stored session, so it must never be replayed from history or collections.
-export const DRAFT_VERSION = 4;
+export const DRAFT_VERSION = 5;
 
 export type DraftBodyFormat = 'raw' | 'form-data' | 'urlencoded';
 
@@ -95,6 +97,8 @@ export interface RequestDraft {
 	auth: DraftAuth;
 	environment: string;
 	assertions: DraftAssertion[];
+	/** Values taken from the response into variables (request chaining). */
+	captures: DraftCapture[];
 	transport: DraftTransport;
 }
 
@@ -125,6 +129,7 @@ export function emptyDraft(): RequestDraft {
 		auth: { type: 'none', username: '' },
 		environment: '',
 		assertions: [],
+		captures: [],
 		transport: defaultTransport(),
 	};
 }
@@ -221,6 +226,18 @@ export function draftFromUnknown(data: unknown): RequestDraft | null {
 				};
 			});
 	}
+	if (Array.isArray(src.captures)) {
+		draft.captures = (src.captures as unknown[])
+			.filter((c) => typeof c === 'object' && c !== null)
+			.map((c) => {
+				const row = c as Record<string, unknown>;
+				return {
+					variable: typeof row.variable === 'string' ? row.variable : '',
+					source: typeof row.source === 'string' ? row.source : 'json_path',
+					expression: typeof row.expression === 'string' ? row.expression : '',
+				};
+			});
+	}
 	draft.rawType = isRawType(src.rawType) ? src.rawType : inferRawType(draft.headers, draft.body);
 	return draft;
 }
@@ -248,6 +265,7 @@ export interface SavedRequestLike {
 	environment?: string;
 	assertions?: Array<{ name?: string; kind: string; target?: string; expected?: string }>;
 	auth?: { type: string; username?: string };
+	captures?: Array<{ variable: string; source: string; expression?: string }>;
 	insecure?: boolean;
 	noFollow?: boolean;
 	/** 0 or absent = the default limit. */
@@ -295,6 +313,9 @@ export function fromSavedRequest(req: SavedRequestLike): RequestDraft {
 			target: a.target ?? '',
 			expected: a.expected ?? '',
 		}));
+	}
+	if (req.captures) {
+		draft.captures = req.captures.map((c) => ({ variable: c.variable, source: c.source, expression: c.expression ?? '' }));
 	}
 	draft.transport = {
 		insecure: req.insecure === true,
@@ -386,6 +407,9 @@ export function toSavedRequest(name: string, draft: RequestDraft): SavedRequestL
 	}
 	if (draft.auth.type !== 'none') {
 		saved.auth = { type: draft.auth.type, username: draft.auth.type === 'basic' ? draft.auth.username : '' };
+	}
+	if (draft.captures.length > 0) {
+		saved.captures = draft.captures.map((c) => ({ variable: c.variable, source: c.source, expression: c.expression }));
 	}
 	// Transport options are saved only when they differ from the defaults.
 	if (draft.transport.insecure) saved.insecure = true;

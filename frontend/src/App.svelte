@@ -118,6 +118,7 @@
 		void app.refreshCollections();
 		void app.refreshEnvironments();
 		void app.refreshAssertionKinds();
+		void app.refreshCaptureSources();
 		void app.refreshSensitiveHeaders();
 		return () => {
 			stopTheme();

@@ -34,6 +34,7 @@ function fullDraft(): RequestDraft {
 		auth: { type: 'basic', username: 'alice' },
 		environment: 'staging',
 		assertions: [{ name: '', kind: 'status_equals', target: '200', expected: '' }],
+		captures: [{ variable: 'USER_ID', source: 'json_path', expression: 'data.id' }],
 		transport: { insecure: true, followRedirects: false, maxRedirects: 3 },
 	};
 }
@@ -250,6 +251,25 @@ describe('collection entries keep the full editor state', () => {
 		// nothing disabled: the fields are left out
 		const plain = toSavedRequest('x', { ...draft, headers: [draft.headers[0]], variables: [] });
 		expect('disabledHeaders' in plain || 'disabledVariables' in plain).toBe(false);
+	});
+
+	it('capture rules are saved with the request and come back', () => {
+		const saved = toSavedRequest('x', fullDraft());
+		expect(saved.captures).toEqual([{ variable: 'USER_ID', source: 'json_path', expression: 'data.id' }]);
+		expect(fromSavedRequest(saved).captures).toEqual(fullDraft().captures);
+		expect('captures' in toSavedRequest('x', { ...fullDraft(), captures: [] })).toBe(false);
+		expect(fromSavedRequest({ method: 'GET', url: 'u' }).captures).toEqual([]);
+		// a status rule has no expression
+		expect(fromSavedRequest({ method: 'GET', url: 'u', captures: [{ variable: 'S', source: 'status' }] }).captures).toEqual([{ variable: 'S', source: 'status', expression: '' }]);
+	});
+
+	it('older drafts have no captures and bad stored ones are sanitised', () => {
+		expect(deserializeDraft(JSON.stringify({ version: 4, method: 'GET', url: 'u' }))!.captures).toEqual([]);
+		const odd = deserializeDraft(JSON.stringify({ captures: [{ variable: 5 }, null, { variable: 'A', source: 'header', expression: 'ETag' }] }))!;
+		expect(odd.captures).toEqual([
+			{ variable: '', source: 'json_path', expression: '' },
+			{ variable: 'A', source: 'header', expression: 'ETag' },
+		]);
 	});
 
 	it('None saves no body, and the raw type is read back from the Content-Type', () => {

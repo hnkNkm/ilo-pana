@@ -3,6 +3,7 @@
 // Pure rules (clamping, HEAD body, auth headers) live in ../request-rules.ts.
 
 import type { SendRequestInput } from '../app-client';
+import { activeCaptureRules, type DraftCapture } from '../captures';
 import {
 	formatToKind,
 	kindToFormat,
@@ -55,6 +56,11 @@ export interface AssertionRuleRow {
 	expected?: string;
 }
 
+/** A capture rule row in the editor. */
+export interface CaptureRow extends DraftCapture {
+	id: string;
+}
+
 export class RequestState {
 	method = $state('GET');
 	url = $state('');
@@ -87,6 +93,8 @@ export class RequestState {
 	/** Set when a restored draft asked for this auth type (its secret is never stored). */
 	authRestoredType = $state<DraftAuthType | null>(null);
 	assertionRules = $state<AssertionRuleRow[]>([]);
+	/** Values taken from the response into variables. */
+	captureRules = $state<CaptureRow[]>([]);
 
 	effectiveTimeout = $derived(clampTimeoutSec(this.timeoutSec));
 	effectiveMaxRedirects = $derived(clampMaxRedirects(this.maxRedirects));
@@ -121,6 +129,7 @@ export class RequestState {
 	headerCount = $derived(countActiveRows(this.headers));
 	variableCount = $derived(countActiveRows(this.variables));
 	assertionCount = $derived(this.assertionRules.length);
+	captureCount = $derived(this.captureRules.filter((r) => r.variable.trim() !== '').length);
 	/** Key of the last loaded/saved draft; null = restored unsaved work with no known clean state. */
 	baseline = $state<string | null>(null);
 	/** True when the editor differs from the last loaded/saved/sent draft. */
@@ -178,6 +187,14 @@ export class RequestState {
 		this.assertionRules.push({ id: newRowId(), name: '', kind: rule.kind, target: rule.target });
 	}
 
+	addCaptureRule(rule: DraftCapture) {
+		this.captureRules.push({ id: newRowId(), ...rule });
+	}
+
+	removeCaptureRule(id: string) {
+		this.captureRules = this.captureRules.filter((r) => r.id !== id);
+	}
+
 	removeAssertionRule(id: string) {
 		this.assertionRules = this.assertionRules.filter((r) => r.id !== id);
 	}
@@ -206,6 +223,7 @@ export class RequestState {
 			sessionName: this.sessionName,
 			auth: { type: this.authType, username: this.authType === 'basic' ? this.authUsername : '' },
 			environment: this.environment,
+			captures: this.captureRules.map((r) => ({ variable: r.variable, source: r.source, expression: r.expression })),
 			transport: { insecure: this.insecure, followRedirects: this.followRedirects, maxRedirects: this.effectiveMaxRedirects },
 			assertions: this.assertionRules.map((r) => ({
 				name: r.name ?? '',
@@ -249,6 +267,7 @@ export class RequestState {
 		this.authRestoredType = draft.auth.type === 'none' ? null : draft.auth.type;
 		this.sessionNew = false;
 		this.environment = draft.environment;
+		this.captureRules = draft.captures.map((c) => ({ id: newRowId(), ...c }));
 		this.assertionRules = draft.assertions.map((a) => ({
 			id: newRowId(),
 			name: a.name,
@@ -317,6 +336,7 @@ export class RequestState {
 			noFollow: !this.followRedirects,
 			maxRedirects: this.effectiveMaxRedirects,
 			assertions: this.assertionRules.map((r) => ({ name: r.name, kind: r.kind, target: r.target, expected: r.expected })),
+			captures: activeCaptureRules(this.captureRules),
 		};
 	}
 }

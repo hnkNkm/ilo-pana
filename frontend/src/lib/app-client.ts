@@ -4,6 +4,7 @@
 
 import {
 	AssertionKinds,
+	CaptureSources,
 	CancelRequest,
 	DeleteCollection,
 	DeleteEnvironment,
@@ -26,7 +27,8 @@ import {
 	SensitiveHeaderRules,
 } from '$wailsjs/go/main/App';
 import { ClipboardGetText, ClipboardSetText } from '$wailsjs/runtime/runtime';
-import { assertion, collection, config, curl, environment, response, service } from '$wailsjs/go/models';
+import type { CaptureSourceInfo } from './captures';
+import { assertion, capture, collection, config, curl, environment, response, service } from '$wailsjs/go/models';
 
 export type ResponseData = response.ResponseData;
 /** The response together with the outcome of the request's assertions. */
@@ -67,6 +69,8 @@ export interface SendRequestInput {
 	maxRedirects: number;
 	/** Identifies the request so it can be cancelled with cancelRequest. */
 	requestId?: string;
+	/** Values to take from the response, reported with the result. */
+	captures?: Array<{ variable: string; source: string; expression: string }>;
 	/** Response assertions, evaluated by the backend in the same round trip. */
 	assertions?: Array<{ name?: string; kind: string; target?: string; expected?: string }>;
 }
@@ -113,6 +117,7 @@ export function toRequestParams(input: SendRequestInput): service.RequestParams 
 		maxRedirects: input.maxRedirects,
 		requestId: input.requestId ?? '',
 		assertions: (input.assertions ?? []).map((r) => newAssertionRule(r)),
+		captures: (input.captures ?? []).map((r) => new capture.Rule(r)),
 	});
 }
 
@@ -153,6 +158,11 @@ export async function sensitiveHeaderRules(): Promise<{ exact: string[]; suffixe
 /** The assertion kinds the backend supports, with descriptions. */
 export async function assertionKinds(): Promise<AssertionKindInfo[]> {
 	return AssertionKinds();
+}
+
+/** The capture sources the backend supports (JSON path, header, status, body regex). */
+export async function captureSources(): Promise<CaptureSourceInfo[]> {
+	return CaptureSources();
 }
 
 export async function generateCurl(input: SendRequestInput): Promise<string> {

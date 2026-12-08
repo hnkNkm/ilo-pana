@@ -4,6 +4,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
+	import CapturesPanel from '$lib/components/CapturesPanel.svelte';
 	import CookiesPanel from '$lib/components/CookiesPanel.svelte';
 	import HeadersTable from '$lib/components/HeadersTable.svelte';
 	import RequestPanel from '$lib/components/RequestPanel.svelte';
@@ -109,7 +110,7 @@
 		{/if}
 
 		<Tabs bind:value={tab} class="min-h-0 flex-1 gap-0">
-			<TabsList class="grid w-full grid-cols-6">
+			<TabsList class="grid w-full {resp.captures.length > 0 ? 'grid-cols-7' : 'grid-cols-6'}">
 				<TabsTrigger value="body">Body</TabsTrigger>
 				<TabsTrigger value="headers">
 					Headers
@@ -125,6 +126,13 @@
 				</TabsTrigger>
 				<TabsTrigger value="timing">Timing</TabsTrigger>
 				<TabsTrigger value="request">Request</TabsTrigger>
+				{#if resp.captures.length > 0}
+					<TabsTrigger value="captures">
+						Captures
+						<span class="ml-1 rounded-full px-1.5 text-[10px] font-semibold {resp.captures.every((c: { ok: boolean }) => c.ok) ? 'bg-success text-success-foreground' : 'bg-destructive text-destructive-foreground'}" aria-hidden="true">{resp.captures.filter((c: { ok: boolean }) => c.ok).length}/{resp.captures.length}</span>
+						<span class="sr-only">, {resp.captures.filter((c: { ok: boolean }) => c.ok).length} of {resp.captures.length} captured</span>
+					</TabsTrigger>
+				{/if}
 				<TabsTrigger value="assertions">
 					Assertions
 					{#if assertionResults.length > 0}
@@ -155,6 +163,10 @@
 
 			<TabsContent value="request" class="mt-2 min-h-0 flex-1 overflow-auto">
 				<RequestPanel {resp} />
+			</TabsContent>
+
+			<TabsContent value="captures" class="mt-2 min-h-0 flex-1 overflow-auto">
+				<CapturesPanel captures={resp.captures} capturedTo={resp.capturedTo} />
 			</TabsContent>
 
 			<TabsContent value="assertions" class="mt-2 min-h-0 flex-1 overflow-auto">

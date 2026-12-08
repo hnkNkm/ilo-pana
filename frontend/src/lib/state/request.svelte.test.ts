@@ -195,6 +195,7 @@ describe('toRequestInput', () => {
 			noFollow: false,
 			maxRedirects: 10,
 			assertions: [{ name: 'ok', kind: 'status_equals', target: '200', expected: undefined }],
+			captures: [],
 		});
 	});
 
@@ -326,5 +327,21 @@ describe('body type', () => {
 		const other = new RequestState();
 		other.apply(r.snapshot());
 		expect(other.bodyKind).toBe('html');
+	});
+});
+
+describe('capture rules', () => {
+	it('are sent (named rows only), kept in the draft and counted', () => {
+		const r = new RequestState();
+		r.addCaptureRule({ variable: ' TOKEN ', source: 'json_path', expression: 'data.token' });
+		r.addCaptureRule({ variable: '', source: 'status', expression: '' });
+		expect(r.toRequestInput().captures).toEqual([{ variable: 'TOKEN', source: 'json_path', expression: 'data.token' }]);
+		expect(r.captureCount).toBe(1);
+		const other = new RequestState();
+		other.apply(r.snapshot());
+		expect(other.captureRules.map((c) => c.variable)).toEqual([' TOKEN ', '']);
+		expect(r.isDirty).toBe(true);
+		other.removeCaptureRule(other.captureRules[0].id);
+		expect(other.captureRules).toHaveLength(1);
 	});
 });

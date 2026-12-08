@@ -4,6 +4,8 @@
 
 import {
 	assertionKinds,
+	captureSources,
+	saveEnvironment,
 	sensitiveHeaderRules,
 	cancelRequest,
 	exportCollectionToFile,
@@ -24,6 +26,17 @@ import {
 	type SavedRequest,
 } from '../app-client';
 import type { KindInfo } from '../assertion-kinds';
+import {
+	capturedValues,
+	captureTarget,
+	captureToast,
+	describeTarget,
+	mergeIntoEnvironment,
+	mergeIntoRows,
+	type CaptureResultInfo,
+	type CaptureSourceInfo,
+	type CaptureTarget,
+} from '../captures';
 import { extractErrorMessage, isCancelledError } from '../format';
 import {
 	addHistoryEntry,
@@ -45,6 +58,7 @@ import { collectionNameFromJson, wouldOverwriteRequest, wouldReplaceCollection }
 import { notify } from '../notify';
 import { setSensitiveRules } from '../sensitive-headers';
 import { mergeVariables, rowsToVariableMap, type VariableMap } from '../variables';
+import { newKeyValueRow } from '../rows';
 import { fromSavedRequest, type RequestDraft } from '../request-draft';
 import { draftHasBody } from '../request-rules';
 import { applyError, CANCELLED_RESULT, NO_RESULT, responseResult, type LastResult } from '../response-state';
@@ -78,6 +92,10 @@ export class AppState {
 	environments = $state<string[]>([]);
 	/** Assertion kinds from the backend; the Assertions tab is driven by this list. */
 	assertionKinds = $state<KindInfo[]>([]);
+	/** The capture sources the backend supports. */
+	captureSources = $state<CaptureSourceInfo[]>([]);
+	private sendSeq = 0;
+	private shownSend = 0;
 	collections = $state<Collection[]>([]);
 
 	private readonly req: RequestState;
@@ -108,6 +126,8 @@ export class AppState {
 		const startedAt = performance.now();
 		const elapsed = () => Math.round(performance.now() - startedAt);
 		let outcome: HistoryOutcome = { status: 'error', elapsedMs: 0 };
+		let captured: CaptureResultInfo[] = [];
+		const sendId = ++this.sendSeq;
 		const cancelled = new Promise<typeof CANCELLED>((resolve) => {
 			this.signalCancel = () => resolve(CANCELLED);
 		});
@@ -128,7 +148,9 @@ export class AppState {
 				const data = result.response;
 				if (!data) throw new Error('the backend returned no response');
 				outcome = { status: data.statusCode, elapsedMs: data.elapsedMs };
-				this.lastResult = responseResult(data, result.assertions ?? []);
+				captured = result.captures ?? [];
+				this.lastResult = responseResult(data, result.assertions ?? [], captured);
+				this.shownSend = sendId;
 			}
 		} catch (err) {
 			if (isCancelledError(err)) {
@@ -148,6 +170,10 @@ export class AppState {
 		this.recordHistory(draft, outcome);
 		// The request is now in history, so edits made before Send are not at risk.
 		req.markClean(draft);
+		const target = await this.applyCaptures(req, captured);
+		if (target && this.shownSend === sendId && this.lastResult.kind === 'response') {
+			this.lastResult = { ...this.lastResult, capturedTo: target };
+		}
 	}
 
 	/** Aborts the request in flight; the UI leaves the loading state at once. */
@@ -249,6 +275,40 @@ export class AppState {
 			this.assertionKinds = await assertionKinds();
 		} catch (e) {
 			notify.error(`Could not load assertion kinds: ${extractErrorMessage(e)}`);
+		}
+	}
+
+	async refreshCaptureSources() {
+		try {
+			this.captureSources = await captureSources();
+		} catch (e) {
+			notify.error(`Could not load capture sources: ${extractErrorMessage(e)}`);
+		}
+	}
+
+	/**
+	 * Writes the values a response captured into the environment the request
+	 * used (saved to disk) or, with none selected, into the request's own
+	 * variables. Returns where they went, or null when nothing was written.
+	 */
+	private async applyCaptures(req: RequestState, results: CaptureResultInfo[]): Promise<CaptureTarget | null> {
+		const values = capturedValues(results);
+		const names = Object.keys(values);
+		if (names.length === 0) return null;
+		const target = captureTarget(req.environment);
+		try {
+			if (target.kind === 'environment') {
+				const env = await getEnvironment(target.name);
+				await saveEnvironment(target.name, mergeIntoEnvironment({ ...(env.variables ?? {}) }, values));
+				if (req === this.req) await this.syncEnvironmentVariables();
+			} else {
+				req.variables = mergeIntoRows(req.variables, values, (key, value) => newKeyValueRow(key, value));
+			}
+			notify.success(captureToast(names, target));
+			return target;
+		} catch (e) {
+			notify.error(`Could not store the captured values in ${describeTarget(target)}: ${extractErrorMessage(e)}`);
+			return null;
 		}
 	}
 

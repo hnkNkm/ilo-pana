@@ -10,6 +10,8 @@ vi.mock('../app-client', () => ({
 	assertionKinds: vi.fn(),
 	sensitiveHeaderRules: vi.fn(),
 	getEnvironment: vi.fn(),
+	saveEnvironment: vi.fn(),
+	captureSources: vi.fn(),
 	readClipboard: vi.fn(),
 	writeClipboard: vi.fn(),
 	openImportFile: vi.fn(),
@@ -590,5 +592,66 @@ describe('which saved request the editor came from', () => {
 		vi.mocked(client.listCollections).mockResolvedValue([]);
 		await app.saveCurrentRequest(' mine ', ' req ');
 		expect(app.savedAs).toEqual({ collection: 'mine', name: 'req' });
+	});
+});
+
+describe('captures after a response', () => {
+	function withCaptures(captures: unknown[]) {
+		return { ...response(), captures } as unknown as client.ExecuteResult;
+	}
+
+	it('writes values into the selected environment on disk and says so', async () => {
+		req.environment = 'dev';
+		vi.mocked(client.getEnvironment).mockResolvedValue({ name: 'dev', variables: { HOST: 'h', TOKEN: 'old' } } as never);
+		vi.mocked(client.saveEnvironment).mockResolvedValue(undefined as never);
+		sendRequest.mockResolvedValueOnce(
+			withCaptures([
+				{ variable: 'TOKEN', ok: true, value: 'abc', message: '' },
+				{ variable: 'MISSING', ok: false, value: '', message: 'no match' },
+			])
+		);
+		await app.send();
+		expect(client.saveEnvironment).toHaveBeenCalledWith('dev', { HOST: 'h', TOKEN: 'abc' });
+		expect(notify.success).toHaveBeenCalledWith('Captured TOKEN → env dev');
+		expect(app.lastResult).toMatchObject({ kind: 'response', capturedTo: { kind: 'environment', name: 'dev' } });
+		expect(app.lastResult.kind === 'response' && app.lastResult.captures).toHaveLength(2);
+	});
+
+	it('without an environment the values go into the request variables, updating a row of that name', async () => {
+		req.variables = [{ id: '1', key: 'TOKEN', value: 'old', enabled: false }];
+		sendRequest.mockResolvedValueOnce(
+			withCaptures([
+				{ variable: 'TOKEN', ok: true, value: 'new', message: '' },
+				{ variable: 'ID', ok: true, value: '7', message: '' },
+			])
+		);
+		await app.send();
+		expect(client.saveEnvironment).not.toHaveBeenCalled();
+		expect(req.variables.map((v) => [v.key, v.value, v.enabled])).toEqual([
+			['TOKEN', 'new', true],
+			['ID', '7', true],
+		]);
+		expect(notify.success).toHaveBeenCalledWith('Captured TOKEN, ID → request variables');
+		expect(app.lastResult).toMatchObject({ capturedTo: { kind: 'variables' } });
+	});
+
+	it('writes nothing when every rule failed, and reports a failed environment save without claiming success', async () => {
+		sendRequest.mockResolvedValueOnce(withCaptures([{ variable: 'A', ok: false, value: '', message: 'no match' }]));
+		await app.send();
+		expect(notify.success).not.toHaveBeenCalled();
+		expect(app.lastResult).toMatchObject({ capturedTo: null });
+
+		req.environment = 'dev';
+		vi.mocked(client.getEnvironment).mockRejectedValue(new Error('disk full'));
+		sendRequest.mockResolvedValueOnce(withCaptures([{ variable: 'A', ok: true, value: '1', message: '' }]));
+		await app.send();
+		expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('disk full'));
+		expect(app.lastResult).toMatchObject({ capturedTo: null });
+	});
+
+	it('a failed request captures nothing', async () => {
+		sendRequest.mockRejectedValueOnce(new Error('connection refused'));
+		await app.send();
+		expect(client.saveEnvironment).not.toHaveBeenCalled();
 	});
 });
