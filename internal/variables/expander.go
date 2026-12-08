@@ -156,6 +156,13 @@ func ParseVariables(args []string) (map[string]string, error) {
 	return vars, nil
 }
 
+// IsValidName reports whether name can be used as a {{NAME}} variable: it
+// starts with a letter or underscore and contains only letters, digits and
+// underscores.
+func IsValidName(name string) bool {
+	return isValidVariableName(name)
+}
+
 // isValidVariableName checks if a variable name is valid
 func isValidVariableName(name string) bool {
 	if len(name) == 0 {

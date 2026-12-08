@@ -249,3 +249,29 @@ func jsonType(v any) string {
 	}
 	return fmt.Sprintf("%T", v)
 }
+
+// ParseJSON parses body as a single JSON document, keeping numbers exact
+// (json.Number). Together with LookupPath and Literal it lets other packages
+// reuse the path engine of the assertions.
+func ParseJSON(body []byte) (any, error) {
+	return decodeJSON(string(body))
+}
+
+// LookupPath applies a JSON path (see the supported syntax on parsePath) to
+// a document returned by ParseJSON and returns every matched value in
+// document order: one for plain paths, several for wildcards. No match is an
+// empty result; a malformed path is an error.
+func LookupPath(doc any, path string) ([]any, error) {
+	segments, err := parsePath(path)
+	if err != nil {
+		return nil, err
+	}
+	return resolve(doc, segments), nil
+}
+
+// Literal renders a value returned by LookupPath as text: strings verbatim
+// (unquoted), numbers exactly as written in the document, objects and arrays
+// as compact JSON, booleans and null as true/false/null.
+func Literal(v any) string {
+	return stringify(v)
+}
