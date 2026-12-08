@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -329,5 +330,44 @@ func TestCollectionService_RejectsCollidingNames(t *testing.T) {
 	}
 	if names, _ := svc.List(); len(names) != 1 || names[0] != "dev" {
 		t.Errorf("List() = %v, want [dev]", names)
+	}
+}
+
+func TestCollectionService_SavedRequestKeepsFullStateThroughExportImport(t *testing.T) {
+	svc := newCollectionService(t, fixedClock(clockT1))
+	req := collection.SavedRequest{
+		Name:        "upload",
+		Method:      "POST",
+		URL:         "https://e.com/up",
+		BodyFormat:  "multipart",
+		FormFields:  []collection.SavedFormField{{Key: "avatar", Type: "file", FileName: "a.png", ContentType: "image/png"}},
+		TimeoutSec:  45,
+		SessionName: "s",
+		Environment: "dev",
+		Assertions:  []collection.SavedAssertion{{Kind: "status_equals", Target: "200"}},
+		Auth:        &collection.SavedAuth{Type: "bearer"},
+	}
+	if err := svc.SaveRequest("api", req); err != nil {
+		t.Fatalf("SaveRequest() error = %v", err)
+	}
+
+	exported, err := svc.Export("api")
+	if err != nil {
+		t.Fatalf("Export() error = %v", err)
+	}
+	if err := svc.DeleteCollection("api"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Import(exported); err != nil {
+		t.Fatalf("Import() error = %v", err)
+	}
+	c, err := svc.Get("api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Find("upload")
+	req.Created, req.Updated = got.Created, got.Updated
+	if !reflect.DeepEqual(got, req) {
+		t.Errorf("after export/import =\n  %+v\nwant\n  %+v", got, req)
 	}
 }

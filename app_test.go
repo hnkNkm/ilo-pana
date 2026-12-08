@@ -468,7 +468,7 @@ components:
 			t.Errorf("petId variable not registered: %+v", get.Variables)
 		}
 		if post == nil || !strings.Contains(post.Body, `"name": "rex"`) {
-			t.Errorf("POST body should include generated example: %s", post)
+			t.Errorf("POST body should include generated example: %+v", post)
 		}
 	})
 

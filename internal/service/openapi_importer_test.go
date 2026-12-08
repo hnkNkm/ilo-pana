@@ -85,7 +85,7 @@ func TestOpenAPIImporter_Import(t *testing.T) {
 		t.Errorf("petId variable not registered: %+v", get.Variables)
 	}
 	if post == nil || !strings.Contains(post.Body, `"name": "rex"`) {
-		t.Errorf("POST body should include generated example: %s", post)
+		t.Errorf("POST body should include generated example: %+v", post)
 	}
 	if !post.Created.Equal(clockT1) || !post.Updated.Equal(clockT1) {
 		t.Errorf("request stamps = %v/%v, want %v", post.Created, post.Updated, clockT1)

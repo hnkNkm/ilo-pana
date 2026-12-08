@@ -1,15 +1,22 @@
 // Request draft: a versioned, serializable snapshot of the request editor
 // state. History entries, saved collections and imported requests all
-// serialize/restore through this module so no editor state is lost.
+// serialize/restore through this module.
+//
+// What each store keeps:
+//   - History (automatic, localStorage) and collections (explicit save, on
+//     disk) both keep the whole draft: method, URL, headers, body, body
+//     format, form fields (file name and content type only), variables,
+//     timeout, session name, environment, assertions and the auth type and
+//     username.
+//   - Never persisted anywhere: auth passwords/tokens and file contents
+//     (restored requests ask for them again), and "new session".
 //
 // Secrets policy:
 //   - History (automatic, localStorage): sensitive header values
 //     (Authorization, Cookie, Set-Cookie, X-API-Key, X-Auth-Token) are
-//     masked before serialization. Auth credentials (basic/bearer fields)
-//     and multipart file contents are never persisted.
-//   - Collections (explicit user action, saved to disk): headers are kept
-//     as-is because saving them is intentional; auth and file contents are
-//     still excluded.
+//     masked before serialization.
+//   - Collections: headers are kept as-is because saving them is
+//     intentional.
 
 import { clampTimeoutSec } from './request-rules';
 
@@ -193,7 +200,7 @@ export function draftFromUnknown(data: unknown): RequestDraft | null {
 	return draft;
 }
 
-/** Shape of the subset a collection entry can hold (matches Go SavedRequest). */
+/** Shape of a collection entry (matches Go collection.SavedRequest). */
 export interface SavedRequestLike {
 	name?: string;
 	method: string;
@@ -201,9 +208,17 @@ export interface SavedRequestLike {
 	headers?: Record<string, string>;
 	body?: string;
 	variables?: Record<string, string>;
+	/** "multipart" or "urlencoded"; absent for a raw body. */
+	bodyFormat?: string;
+	formFields?: Array<{ key: string; value?: string; type?: string; fileName?: string; contentType?: string }>;
+	timeoutSec?: number;
+	sessionName?: string;
+	environment?: string;
+	assertions?: Array<{ name?: string; kind: string; target?: string; expected?: string }>;
+	auth?: { type: string; username?: string };
 }
 
-/** Builds a draft from a collection entry, filling defaults for gaps. */
+/** Builds a draft from a collection entry, filling defaults for gaps (older entries lack the newer fields). */
 export function fromSavedRequest(req: SavedRequestLike): RequestDraft {
 	const draft = emptyDraft();
 	draft.method = req.method;
@@ -215,11 +230,42 @@ export function fromSavedRequest(req: SavedRequestLike): RequestDraft {
 	if (req.variables) {
 		draft.variables = Object.entries(req.variables).map(([key, value]) => ({ key, value }));
 	}
+	if (req.bodyFormat === 'multipart' || req.bodyFormat === 'urlencoded') {
+		draft.bodyFormat = req.bodyFormat === 'multipart' ? 'form-data' : 'urlencoded';
+	}
+	if (req.formFields) {
+		draft.formFields = req.formFields.map((f) => ({
+			key: f.key,
+			value: f.value ?? '',
+			type: f.type === 'file' ? 'file' : 'text',
+			fileName: f.fileName ?? '',
+			contentType: f.contentType ?? '',
+			hasFile: f.type === 'file',
+		}));
+	}
+	if (typeof req.timeoutSec === 'number' && req.timeoutSec > 0) draft.timeoutSec = clampTimeoutSec(req.timeoutSec);
+	draft.sessionName = req.sessionName ?? '';
+	draft.environment = req.environment ?? '';
+	if (req.assertions) {
+		draft.assertions = req.assertions.map((a) => ({
+			name: a.name ?? '',
+			kind: a.kind,
+			target: a.target ?? '',
+			expected: a.expected ?? '',
+		}));
+	}
+	if (req.auth && (req.auth.type === 'basic' || req.auth.type === 'bearer')) {
+		draft.auth = { type: req.auth.type, username: req.auth.type === 'basic' ? (req.auth.username ?? '') : '' };
+	}
 	return draft;
 }
 
 /** What curl import returns: a request plus form data and notes about ignored options. */
-export interface CurlRequestLike extends SavedRequestLike {
+export interface CurlRequestLike {
+	method: string;
+	url: string;
+	headers?: Record<string, string>;
+	body?: string;
 	/** "", "multipart" or "urlencoded". */
 	bodyFormat?: string;
 	formFields?: Array<{ key: string; value?: string; isFile?: boolean; fileName?: string; contentType?: string }>;
@@ -232,7 +278,7 @@ export interface CurlRequestLike extends SavedRequestLike {
  * re-attached.
  */
 export function fromCurlRequest(req: CurlRequestLike): RequestDraft {
-	const draft = fromSavedRequest(req);
+	const draft = fromSavedRequest({ method: req.method, url: req.url, headers: req.headers, body: req.body });
 	if (req.bodyFormat === 'multipart' || req.bodyFormat === 'urlencoded') {
 		draft.bodyFormat = req.bodyFormat === 'multipart' ? 'form-data' : 'urlencoded';
 		draft.formFields = (req.formFields ?? []).map((f) => ({
@@ -257,14 +303,35 @@ export function toSavedRequest(name: string, draft: RequestDraft): SavedRequestL
 	for (const v of draft.variables) {
 		if (v.key.trim()) variables[v.key.trim()] = v.value;
 	}
-	return {
+	const saved: SavedRequestLike = {
 		name,
 		method: draft.method,
 		url: draft.url,
 		headers,
 		body: draft.body,
 		variables,
+		timeoutSec: draft.timeoutSec,
+		sessionName: draft.sessionName,
+		environment: draft.environment,
 	};
+	if (draft.bodyFormat !== 'raw') {
+		saved.bodyFormat = draft.bodyFormat === 'form-data' ? 'multipart' : 'urlencoded';
+		// File contents are never saved, only the name and type to re-attach.
+		saved.formFields = draft.formFields
+			.filter((f) => f.key.trim())
+			.map((f) =>
+				f.type === 'file'
+					? { key: f.key.trim(), type: 'file', fileName: f.fileName, contentType: f.contentType }
+					: { key: f.key.trim(), value: f.value }
+			);
+	}
+	if (draft.assertions.length > 0) {
+		saved.assertions = draft.assertions.map((a) => ({ name: a.name, kind: a.kind, target: a.target, expected: a.expected }));
+	}
+	if (draft.auth.type !== 'none') {
+		saved.auth = { type: draft.auth.type, username: draft.auth.type === 'basic' ? draft.auth.username : '' };
+	}
+	return saved;
 }
 
 /**

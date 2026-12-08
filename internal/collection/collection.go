@@ -9,7 +9,9 @@ import (
 	"time"
 )
 
-// SavedRequest is a named, reusable request.
+// SavedRequest is a named, reusable request. It stores the full editor state
+// except secrets (auth passwords/tokens) and file contents. Every field added
+// after the first release is optional, so older files keep loading.
 type SavedRequest struct {
 	Name      string            `json:"name"`
 	Method    string            `json:"method"`
@@ -17,8 +19,46 @@ type SavedRequest struct {
 	Headers   map[string]string `json:"headers,omitempty"`
 	Body      string            `json:"body,omitempty"`
 	Variables map[string]string `json:"variables,omitempty"`
-	Created   time.Time         `json:"created"`
-	Updated   time.Time         `json:"updated"`
+
+	// BodyFormat is "multipart" or "urlencoded" (empty = raw Body).
+	BodyFormat string `json:"bodyFormat,omitempty"`
+	// FormFields hold the form body for BodyFormat multipart/urlencoded.
+	FormFields []SavedFormField `json:"formFields,omitempty"`
+	// TimeoutSec is the request timeout in seconds (0 = default).
+	TimeoutSec  int    `json:"timeoutSec,omitempty"`
+	SessionName string `json:"sessionName,omitempty"`
+	// Environment is the name of the environment the request was saved with.
+	Environment string           `json:"environment,omitempty"`
+	Assertions  []SavedAssertion `json:"assertions,omitempty"`
+	// Auth records the auth type and username; the secret is never stored.
+	Auth *SavedAuth `json:"auth,omitempty"`
+
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+}
+
+// SavedFormField is a form body entry. File parts keep their file name and
+// content type but never their content: the file must be attached again.
+type SavedFormField struct {
+	Key         string `json:"key"`
+	Value       string `json:"value,omitempty"`
+	Type        string `json:"type,omitempty"` // "text" (default) or "file"
+	FileName    string `json:"fileName,omitempty"`
+	ContentType string `json:"contentType,omitempty"`
+}
+
+// SavedAssertion is a response assertion rule saved with a request.
+type SavedAssertion struct {
+	Name     string `json:"name,omitempty"`
+	Kind     string `json:"kind"`
+	Target   string `json:"target,omitempty"`
+	Expected string `json:"expected,omitempty"`
+}
+
+// SavedAuth is the non-secret part of the Auth tab.
+type SavedAuth struct {
+	Type     string `json:"type"` // "basic" or "bearer"
+	Username string `json:"username,omitempty"`
 }
 
 // Collection is a named group of saved requests.

@@ -424,6 +424,25 @@ describe('cancellation', () => {
 });
 
 describe('AppState restore', () => {
+	it('loading a saved request restores the full editor state', async () => {
+		await app.loadSavedRequest({
+			name: 'r',
+			method: 'POST',
+			url: 'https://e.com/f',
+			bodyFormat: 'urlencoded',
+			formFields: [{ key: 'a', value: 'b' }],
+			timeoutSec: 60,
+			sessionName: 's',
+			environment: 'dev',
+			assertions: [{ kind: 'status_equals', target: '200' }],
+			auth: { type: 'basic', username: 'al' },
+		} as unknown as client.SavedRequest);
+		expect(req).toMatchObject({ method: 'POST', bodyFormat: 'urlencoded', timeoutSec: 60, sessionName: 's', environment: 'dev', authType: 'basic', authUsername: 'al' });
+		expect(req.formFields.map((f) => [f.key, f.value])).toEqual([['a', 'b']]);
+		expect(req.assertionRules.map((r) => [r.kind, r.target])).toEqual([['status_equals', '200']]);
+		expect(req.authNeedsReentry).toBe(true);
+	});
+
 	it('restoring history applies the draft and clears the result', async () => {
 		sendRequest.mockResolvedValueOnce(response());
 		await app.send();

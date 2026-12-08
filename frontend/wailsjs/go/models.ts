@@ -57,6 +57,58 @@ export namespace assertion {
 
 export namespace collection {
 	
+	export class SavedAuth {
+	    type: string;
+	    username?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SavedAuth(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.type = source["type"];
+	        this.username = source["username"];
+	    }
+	}
+	export class SavedAssertion {
+	    name?: string;
+	    kind: string;
+	    target?: string;
+	    expected?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SavedAssertion(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.kind = source["kind"];
+	        this.target = source["target"];
+	        this.expected = source["expected"];
+	    }
+	}
+	export class SavedFormField {
+	    key: string;
+	    value?: string;
+	    type?: string;
+	    fileName?: string;
+	    contentType?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SavedFormField(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.value = source["value"];
+	        this.type = source["type"];
+	        this.fileName = source["fileName"];
+	        this.contentType = source["contentType"];
+	    }
+	}
 	export class SavedRequest {
 	    name: string;
 	    method: string;
@@ -64,6 +116,13 @@ export namespace collection {
 	    headers?: Record<string, string>;
 	    body?: string;
 	    variables?: Record<string, string>;
+	    bodyFormat?: string;
+	    formFields?: SavedFormField[];
+	    timeoutSec?: number;
+	    sessionName?: string;
+	    environment?: string;
+	    assertions?: SavedAssertion[];
+	    auth?: SavedAuth;
 	    // Go type: time
 	    created: any;
 	    // Go type: time
@@ -81,6 +140,13 @@ export namespace collection {
 	        this.headers = source["headers"];
 	        this.body = source["body"];
 	        this.variables = source["variables"];
+	        this.bodyFormat = source["bodyFormat"];
+	        this.formFields = this.convertValues(source["formFields"], SavedFormField);
+	        this.timeoutSec = source["timeoutSec"];
+	        this.sessionName = source["sessionName"];
+	        this.environment = source["environment"];
+	        this.assertions = this.convertValues(source["assertions"], SavedAssertion);
+	        this.auth = this.convertValues(source["auth"], SavedAuth);
 	        this.created = this.convertValues(source["created"], null);
 	        this.updated = this.convertValues(source["updated"], null);
 	    }
@@ -141,6 +207,9 @@ export namespace collection {
 		    return a;
 		}
 	}
+	
+	
+	
 
 }
 

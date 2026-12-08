@@ -1,8 +1,11 @@
 package collection
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,5 +172,77 @@ func TestMarshalUnmarshalRoundTrip(t *testing.T) {
 func TestUnmarshalInvalidJSON(t *testing.T) {
 	if _, err := UnmarshalJSON("{not json"); err == nil {
 		t.Fatal("expected error for invalid JSON")
+	}
+}
+
+func fullRequest() SavedRequest {
+	return SavedRequest{
+		Name:        "upload",
+		Method:      "POST",
+		URL:         "https://example.com/up",
+		Headers:     map[string]string{"X-A": "1"},
+		Variables:   map[string]string{"ID": "7"},
+		BodyFormat:  "multipart",
+		FormFields:  []SavedFormField{{Key: "name", Value: "alice"}, {Key: "avatar", Type: "file", FileName: "a.png", ContentType: "image/png"}},
+		TimeoutSec:  45,
+		SessionName: "dev-session",
+		Environment: "staging",
+		Assertions:  []SavedAssertion{{Name: "ok", Kind: "status_equals", Target: "200"}, {Kind: "json_path_equals", Target: "a.b", Expected: "1"}},
+		Auth:        &SavedAuth{Type: "basic", Username: "alice"},
+	}
+}
+
+func TestSavedRequestKeepsTheFullEditorState(t *testing.T) {
+	c := &Collection{Name: "api"}
+	c.Upsert(fullRequest())
+
+	out, err := c.ToJSON()
+	if err != nil {
+		t.Fatalf("ToJSON() error = %v", err)
+	}
+	got, err := UnmarshalJSON(out)
+	if err != nil {
+		t.Fatalf("UnmarshalJSON() error = %v", err)
+	}
+	req, ok := got.Find("upload")
+	if !ok {
+		t.Fatal("request lost in the round trip")
+	}
+	want := fullRequest()
+	if !reflect.DeepEqual(req, want) {
+		t.Errorf("round trip =\n  %+v\nwant\n  %+v", req, want)
+	}
+}
+
+func TestSavedRequestNeverStoresSecrets(t *testing.T) {
+	out, _ := json.Marshal(fullRequest())
+	for _, forbidden := range []string{"password", "token", "fileContent"} {
+		if strings.Contains(strings.ToLower(string(out)), forbidden) {
+			t.Errorf("saved request JSON mentions %q: %s", forbidden, out)
+		}
+	}
+}
+
+func TestSavedRequestOmitsEmptyOptionalFields(t *testing.T) {
+	out, _ := json.Marshal(SavedRequest{Name: "n", Method: "GET", URL: "u"})
+	for _, key := range []string{"bodyFormat", "formFields", "timeoutSec", "sessionName", "environment", "assertions", "auth"} {
+		if strings.Contains(string(out), `"`+key+`"`) {
+			t.Errorf("empty %s should be omitted: %s", key, out)
+		}
+	}
+}
+
+func TestOldCollectionFilesStillLoad(t *testing.T) {
+	old := `{"name":"legacy","requests":[{"name":"r","method":"POST","url":"https://e.com","headers":{"A":"1"},"body":"x","variables":{"V":"1"},"created":"2024-01-01T00:00:00Z","updated":"2024-01-02T00:00:00Z"}],"created":"2024-01-01T00:00:00Z","updated":"2024-01-02T00:00:00Z"}`
+	c, err := UnmarshalJSON(old)
+	if err != nil {
+		t.Fatalf("UnmarshalJSON() error = %v", err)
+	}
+	req, _ := c.Find("r")
+	if req.Method != "POST" || req.Body != "x" || req.Headers["A"] != "1" || req.Variables["V"] != "1" {
+		t.Errorf("legacy request = %+v", req)
+	}
+	if req.BodyFormat != "" || len(req.FormFields) != 0 || req.TimeoutSec != 0 || req.Auth != nil || len(req.Assertions) != 0 {
+		t.Errorf("new fields should default to empty: %+v", req)
 	}
 }

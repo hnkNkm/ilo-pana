@@ -164,6 +164,85 @@ describe('collection conversion', () => {
 	});
 });
 
+describe('collection entries keep the full editor state', () => {
+	it('round-trips body format, form fields, timeout, session, environment, assertions and auth', () => {
+		const draft = fullDraft();
+		draft.bodyFormat = 'form-data';
+		const saved = toSavedRequest('upload', draft);
+		expect(saved).toMatchObject({
+			bodyFormat: 'multipart',
+			timeoutSec: 15,
+			sessionName: 'dev',
+			environment: 'staging',
+			auth: { type: 'basic', username: 'alice' },
+		});
+		expect(saved.assertions).toEqual(draft.assertions);
+
+		const restored = fromSavedRequest(saved);
+		expect(restored).toEqual({ ...draft, headers: restored.headers, variables: restored.variables });
+		expect(restored.bodyFormat).toBe('form-data');
+		expect(restored.timeoutSec).toBe(15);
+		expect(restored.environment).toBe('staging');
+		expect(restored.sessionName).toBe('dev');
+		expect(restored.auth).toEqual({ type: 'basic', username: 'alice' });
+		expect(restored.assertions).toEqual(draft.assertions);
+		expect(restored.formFields).toEqual(draft.formFields);
+	});
+
+	it('file parts keep name and type but never content, and need re-attaching', () => {
+		const draft = { ...fullDraft(), bodyFormat: 'form-data' as const };
+		const saved = toSavedRequest('x', draft);
+		expect(saved.formFields).toEqual([
+			{ key: 'name', value: 'rex' },
+			{ key: 'avatar', type: 'file', fileName: 'avatar.png', contentType: 'image/png' },
+		]);
+		expect(JSON.stringify(saved)).not.toMatch(/fileContent/);
+		const restored = fromSavedRequest(saved);
+		expect(restored.formFields[1]).toMatchObject({ type: 'file', hasFile: true, fileName: 'avatar.png' });
+	});
+
+	it('only the Auth type and username are saved, never a secret', () => {
+		const saved = toSavedRequest('x', { ...fullDraft(), auth: { type: 'bearer', username: 'ignored' } });
+		expect(saved.auth).toEqual({ type: 'bearer', username: '' });
+		expect(Object.keys(saved.auth ?? {}).sort()).toEqual(['type', 'username']);
+		expect(toSavedRequest('x', { ...fullDraft(), auth: { type: 'none', username: '' } }).auth).toBeUndefined();
+	});
+
+	it('a raw request saves no form data, and an empty draft saves no assertions', () => {
+		const saved = toSavedRequest('x', { ...fullDraft(), bodyFormat: 'raw', assertions: [] });
+		expect(saved.bodyFormat).toBeUndefined();
+		expect(saved.formFields).toBeUndefined();
+		expect(saved.assertions).toBeUndefined();
+	});
+
+	it('entries saved before these fields existed load with defaults', () => {
+		const draft = fromSavedRequest({ method: 'POST', url: 'https://e.com', body: 'x', headers: { A: '1' } });
+		expect(draft).toMatchObject({
+			bodyFormat: 'raw',
+			formFields: [],
+			timeoutSec: 30,
+			sessionName: '',
+			environment: '',
+			assertions: [],
+			auth: { type: 'none', username: '' },
+		});
+	});
+
+	it('ignores unusable stored values', () => {
+		const draft = fromSavedRequest({
+			method: 'GET',
+			url: 'u',
+			bodyFormat: 'weird',
+			timeoutSec: 99999,
+			auth: { type: 'digest', username: 'x' },
+		});
+		expect(draft.bodyFormat).toBe('raw');
+		expect(draft.timeoutSec).toBe(300);
+		expect(draft.auth.type).toBe('none');
+		expect(fromSavedRequest({ method: 'GET', url: 'u', timeoutSec: 0 }).timeoutSec).toBe(30);
+	});
+});
+
 describe('fromCurlRequest', () => {
 	it('keeps a raw request as-is', () => {
 		const d = fromCurlRequest({ method: 'POST', url: 'https://e.com', headers: { A: '1' }, body: 'x' });
