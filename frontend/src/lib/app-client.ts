@@ -185,8 +185,9 @@ export interface ImportedFile {
 }
 
 /** Asks where to save a response body; resolves to the chosen path, or '' when cancelled. */
-export async function saveResponseToFile(body: string, suggestedName: string): Promise<string> {
-	return SaveResponseToFile(body, suggestedName);
+/** Saves a response body; `isBase64` says `body` is the base64 of binary content. */
+export async function saveResponseToFile(body: string, isBase64: boolean, suggestedName: string): Promise<string> {
+	return SaveResponseToFile(body, isBase64, suggestedName);
 }
 
 /** Asks where to save a collection as JSON; resolves to the chosen path, or '' when cancelled. */

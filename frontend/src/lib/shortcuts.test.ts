@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isMacPlatform, isTypingTarget, matchShortcut, shortcutLabel, SHORTCUTS, type KeyInfo } from './shortcuts';
+import { isFindShortcut, isMacPlatform, isTypingTarget, matchShortcut, shortcutLabel, SHORTCUTS, type KeyInfo } from './shortcuts';
 
 function key(key: string, over: Partial<KeyInfo> = {}): KeyInfo {
 	return { key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, typing: false, ...over };
@@ -61,7 +61,7 @@ describe('labels and platform', () => {
 	it('shows platform-specific labels', () => {
 		expect(shortcutLabel('send', true)).toBe('⌘⏎');
 		expect(shortcutLabel('send', false)).toBe('Ctrl+Enter');
-		expect(SHORTCUTS.map((s) => s.id)).toEqual(['send', 'sendFromUrl', 'cancel', 'save', 'focusUrl', 'help']);
+		expect(SHORTCUTS.map((s) => s.id)).toEqual(['send', 'sendFromUrl', 'cancel', 'save', 'focusUrl', 'find', 'help']);
 	});
 
 	it('detects macOS', () => {
@@ -69,5 +69,17 @@ describe('labels and platform', () => {
 		expect(isMacPlatform('', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)')).toBe(true);
 		expect(isMacPlatform('Win32', 'Mozilla/5.0 (Windows NT 10.0)')).toBe(false);
 		expect(isMacPlatform('Linux x86_64', 'X11')).toBe(false);
+	});
+});
+
+describe('isFindShortcut', () => {
+	it('is Cmd/Ctrl+F only', () => {
+		expect(isFindShortcut(key('f', { metaKey: true }))).toBe(true);
+		expect(isFindShortcut(key('F', { ctrlKey: true }))).toBe(true);
+		expect(isFindShortcut(key('f'))).toBe(false);
+		expect(isFindShortcut(key('f', { metaKey: true, shiftKey: true }))).toBe(false);
+		expect(isFindShortcut(key('f', { metaKey: true, altKey: true }))).toBe(false);
+		expect(isFindShortcut(key('f', { metaKey: true, isComposing: true }))).toBe(false);
+		expect(matchShortcut(key('f', { metaKey: true }))).toBeNull(); // not an app-wide shortcut
 	});
 });

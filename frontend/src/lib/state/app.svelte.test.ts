@@ -291,12 +291,14 @@ describe('file import and export', () => {
 
 	it('saves a response through the native dialog and surfaces failures', async () => {
 		vi.mocked(client.saveResponseToFile).mockResolvedValueOnce('/tmp/r.json');
-		await app.saveResponse('{}', 'r.json');
-		expect(client.saveResponseToFile).toHaveBeenCalledWith('{}', 'r.json');
+		await app.saveResponse('{}', false, 'r.json');
+		expect(client.saveResponseToFile).toHaveBeenCalledWith('{}', false, 'r.json');
+		await app.saveResponse('AQID', true, 'r.bin');
+		expect(client.saveResponseToFile).toHaveBeenLastCalledWith('AQID', true, 'r.bin');
 		expect(notify.success).toHaveBeenCalledWith(expect.stringContaining('/tmp/r.json'));
 
 		vi.mocked(client.saveResponseToFile).mockRejectedValueOnce(new Error('disk full'));
-		await app.saveResponse('{}', 'r.json');
+		await app.saveResponse('{}', false, 'r.json');
 		expect(notify.error).toHaveBeenCalledWith('disk full');
 	});
 

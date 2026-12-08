@@ -123,8 +123,26 @@ export interface DownloadInfo {
 	mime: string;
 }
 
-/** File type for saving a response body, from its media type. */
-export function downloadInfo(contentType: string): DownloadInfo {
+const BINARY_TYPES: Record<string, string> = {
+	'image/png': 'png',
+	'image/jpeg': 'jpg',
+	'image/gif': 'gif',
+	'image/webp': 'webp',
+	'image/avif': 'avif',
+	'image/bmp': 'bmp',
+	'image/svg+xml': 'svg',
+	'image/x-icon': 'ico',
+	'image/vnd.microsoft.icon': 'ico',
+	'application/pdf': 'pdf',
+	'application/zip': 'zip',
+	'application/gzip': 'gz',
+};
+
+/** File type for saving a response body, from its media type. Binary bodies never default to text. */
+export function downloadInfo(contentType: string, isBinary = false): DownloadInfo {
+	const known = BINARY_TYPES[contentType];
+	if (known) return { extension: known, mime: contentType };
+	if (isBinary) return { extension: 'bin', mime: 'application/octet-stream' };
 	if (contentType === 'application/json' || contentType.endsWith('+json')) return { extension: 'json', mime: 'application/json' };
 	if (contentType === 'text/html') return { extension: 'html', mime: 'text/html' };
 	if (contentType === 'application/xml' || contentType === 'text/xml' || contentType.endsWith('+xml')) {

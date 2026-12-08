@@ -106,4 +106,12 @@ describe('downloadInfo', () => {
 		expect(downloadInfo('')).toEqual({ extension: 'txt', mime: 'text/plain' });
 		expect(downloadInfo('application/octet-stream').extension).toBe('txt');
 	});
+
+	it('knows common binary types and falls back to .bin for unknown binary content', () => {
+		expect(downloadInfo('image/png', true)).toEqual({ extension: 'png', mime: 'image/png' });
+		expect(downloadInfo('image/svg+xml')).toEqual({ extension: 'svg', mime: 'image/svg+xml' });
+		expect(downloadInfo('application/pdf', true).extension).toBe('pdf');
+		expect(downloadInfo('application/octet-stream', true)).toEqual({ extension: 'bin', mime: 'application/octet-stream' });
+		expect(downloadInfo('', true).extension).toBe('bin');
+	});
 });

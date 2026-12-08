@@ -3,6 +3,9 @@
 
 export type ShortcutId = 'send' | 'save' | 'focusUrl' | 'help' | 'cancel';
 
+/** Shortcuts handled inside a pane rather than app-wide. */
+export type PaneShortcutId = 'find';
+
 export interface KeyInfo {
 	key: string;
 	metaKey: boolean;
@@ -16,7 +19,7 @@ export interface KeyInfo {
 }
 
 export interface ShortcutInfo {
-	id: ShortcutId | 'sendFromUrl';
+	id: ShortcutId | PaneShortcutId | 'sendFromUrl';
 	description: string;
 	/** Display strings per platform. */
 	mac: string;
@@ -29,6 +32,7 @@ export const SHORTCUTS: readonly ShortcutInfo[] = [
 	{ id: 'cancel', description: 'Cancel the request in flight', mac: 'Esc', other: 'Esc' },
 	{ id: 'save', description: 'Save the request to a collection', mac: '⌘S', other: 'Ctrl+S' },
 	{ id: 'focusUrl', description: 'Focus the URL field', mac: '⌘L', other: 'Ctrl+L' },
+	{ id: 'find', description: 'Search the response body (with the response pane focused)', mac: '⌘F', other: 'Ctrl+F' },
 	{ id: 'help', description: 'Show keyboard shortcuts', mac: '? or ⌘/', other: '? or Ctrl+/' },
 ];
 
@@ -74,4 +78,9 @@ export function matchShortcut(e: KeyInfo): ShortcutId | null {
 	}
 	if (!mod && !e.altKey && e.key === '?' && !e.typing) return 'help';
 	return null;
+}
+
+/** Cmd/Ctrl+F, for the response pane's search. */
+export function isFindShortcut(e: Pick<KeyInfo, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'isComposing'>): boolean {
+	return !e.isComposing && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f';
 }

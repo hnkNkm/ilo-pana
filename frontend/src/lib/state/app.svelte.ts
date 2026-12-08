@@ -411,10 +411,10 @@ export class AppState {
 		});
 	}
 
-	/** Saves a response body through the native save dialog. */
-	async saveResponse(body: string, suggestedName: string): Promise<void> {
+	/** Saves a response body through the native save dialog (`isBase64`: the body is binary, base64-encoded). */
+	async saveResponse(body: string, isBase64: boolean, suggestedName: string): Promise<void> {
 		try {
-			const path = await saveResponseToFile(body, suggestedName);
+			const path = await saveResponseToFile(body, isBase64, suggestedName);
 			if (path) notify.success(`Saved response to ${path}`);
 		} catch (e) {
 			notify.error(extractErrorMessage(e));

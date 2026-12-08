@@ -78,8 +78,8 @@ export function SaveRequest(arg1, arg2) {
   return window['go']['main']['App']['SaveRequest'](arg1, arg2);
 }
 
-export function SaveResponseToFile(arg1, arg2) {
-  return window['go']['main']['App']['SaveResponseToFile'](arg1, arg2);
+export function SaveResponseToFile(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveResponseToFile'](arg1, arg2, arg3);
 }
 
 export function SensitiveHeaderRules() {

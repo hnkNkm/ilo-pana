@@ -12,6 +12,7 @@
 	import { extractErrorMessage, formatBytes, getStatusColor } from '$lib/format';
 	import { notify } from '$lib/notify';
 	import { downloadInfo, type LastResult } from '$lib/response-state';
+	import { isFindShortcut } from '$lib/shortcuts';
 	import { writeClipboard, type AssertionResult } from '$lib/app-client';
 	import { app } from '$lib/state/app.svelte';
 
@@ -33,12 +34,28 @@
 
 	function downloadResponse() {
 		if (!resp) return;
-		const { extension } = downloadInfo(resp.contentType);
-		void app.saveResponse(resp.body, `response-${Date.now()}.${extension}`);
+		const { extension } = downloadInfo(resp.contentType, resp.isBinary);
+		const name = `response-${Date.now()}.${extension}`;
+		void (resp.isBinary ? app.saveResponse(resp.bodyBase64, true, name) : app.saveResponse(resp.body, false, name));
+	}
+
+	let tab = $state('body');
+	let searchOpen = $state(false);
+	let focusTick = $state(0);
+
+	// Cmd/Ctrl+F searches the body while focus is anywhere in the response pane.
+	function onPaneKeydown(e: KeyboardEvent) {
+		if (!resp || !isFindShortcut(e)) return;
+		e.preventDefault();
+		tab = 'body';
+		searchOpen = true;
+		focusTick++;
 	}
 </script>
 
-<section class="flex h-full min-h-0 flex-col p-3" aria-label="Response">
+<!-- The pane takes focus (tabindex -1) so Cmd/Ctrl+F works after clicking anywhere in it. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section class="flex h-full min-h-0 flex-col p-3 outline-none" aria-label="Response" tabindex="-1" onkeydown={onPaneKeydown}>
 	{#if result.kind === 'error'}
 		<Alert variant="destructive">
 			<AlertDescription>{result.message}</AlertDescription>
@@ -63,22 +80,22 @@
 			{#if resp.proto}
 				<span class="font-mono text-xs text-muted-foreground">{resp.proto}</span>
 			{/if}
-			{#if !resp.isBinary}
-				<div class="ml-auto flex items-center gap-1">
+			<div class="ml-auto flex items-center gap-1">
+				{#if !resp.isBinary}
 					<Button variant="ghost" size="icon" onclick={copyResponse} aria-label="Copy response body" title="Copy response body to clipboard">
 						<Copy class="h-4 w-4" />
 					</Button>
-					<Button variant="ghost" size="icon" onclick={downloadResponse} aria-label="Save response body to a file" title="Save response body to a file">
-						<Download class="h-4 w-4" />
-					</Button>
-				</div>
-			{/if}
+				{/if}
+				<Button variant="ghost" size="icon" onclick={downloadResponse} aria-label="Save response body to a file" title="Save response body to a file">
+					<Download class="h-4 w-4" />
+				</Button>
+			</div>
 		</div>
 		{#if resp.warning}
 			<p class="mb-2 text-xs text-warning" role="status">{resp.warning}</p>
 		{/if}
 
-		<Tabs value="body" class="min-h-0 flex-1 gap-0">
+		<Tabs bind:value={tab} class="min-h-0 flex-1 gap-0">
 			<TabsList class="grid w-full grid-cols-6">
 				<TabsTrigger value="body">Body</TabsTrigger>
 				<TabsTrigger value="headers">
@@ -105,7 +122,7 @@
 			</TabsList>
 
 			<TabsContent value="body" class="mt-2 min-h-0 flex-1 flex-col data-[state=active]:flex">
-				<ResponseBody {resp} />
+				<ResponseBody {resp} bind:searchOpen {focusTick} onsave={downloadResponse} />
 			</TabsContent>
 
 			<TabsContent value="headers" class="mt-2 min-h-0 flex-1 overflow-auto">
