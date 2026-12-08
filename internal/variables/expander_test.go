@@ -272,3 +272,46 @@ func TestIsValidVariableName(t *testing.T) {
 		})
 	}
 }
+
+func TestNewIsolated_IgnoresProcessEnvironment(t *testing.T) {
+	t.Setenv("ILO_TEST_SECRET", "s3cret")
+	e := NewIsolated()
+	e.Set("OWN", "mine")
+
+	if got := e.Expand("{{OWN}} {{ILO_TEST_SECRET}}"); got != "mine {{ILO_TEST_SECRET}}" {
+		t.Errorf("Expand() = %q, isolated expander must not read the environment", got)
+	}
+	if _, ok := e.Get("ILO_TEST_SECRET"); ok {
+		t.Error("Get() found an environment variable on an isolated expander")
+	}
+}
+
+func TestNew_EnvFallbackCountsEmptyValuesAsDefined(t *testing.T) {
+	t.Setenv("ILO_TEST_EMPTY", "")
+	t.Setenv("ILO_TEST_SET", "x")
+	e := New()
+
+	got, warnings := e.ExpandWithWarnings("a={{ILO_TEST_EMPTY}} b={{ILO_TEST_SET}} c={{ILO_TEST_UNSET_XYZ}}")
+	if got != "a= b=x c={{ILO_TEST_UNSET_XYZ}}" {
+		t.Errorf("result = %q", got)
+	}
+	if len(warnings) != 1 || warnings[0] != "undefined variable: ILO_TEST_UNSET_XYZ" {
+		t.Errorf("warnings = %v, want only the unset variable", warnings)
+	}
+}
+
+func TestExpandReportAndUndefinedSet(t *testing.T) {
+	e := NewIsolated()
+	e.Set("A", "1")
+
+	var undefined UndefinedSet
+	if w := undefined.Warning(); w != "" {
+		t.Errorf("empty Warning() = %q", w)
+	}
+	e.ExpandReport("{{B}}/{{A}}/{{C}}/{{B}}", undefined.Add)
+	e.ExpandHeadersReport(map[string]string{"X-Z": "{{Z}}", "X-D": "{{D}} {{B}}"}, undefined.Add)
+
+	if got := undefined.Warning(); got != "undefined variables: B, C, D, Z" {
+		t.Errorf("Warning() = %q, want deduplicated names in first-seen order (headers sorted by key)", got)
+	}
+}

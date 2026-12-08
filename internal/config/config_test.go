@@ -2,6 +2,8 @@ package config
 
 import (
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -224,5 +226,34 @@ func TestParseWithReentrant(t *testing.T) {
 	}
 	if len(cfg2.Headers) != 0 {
 		t.Errorf("second parse headers = %v, want empty (state from first call leaked)", cfg2.Headers)
+	}
+}
+
+func TestParseWith_WarnsAboutUndefinedVariablesEverywhere(t *testing.T) {
+	envFile := filepath.Join(t.TempDir(), "empty.env")
+	if err := os.WriteFile(envFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var stderr strings.Builder
+	cfg, err := ParseWith([]string{
+		"-env-file", envFile,
+		"-var", "KNOWN=ok",
+		"-H", "X-Auth: {{HDR_UNDEFINED}}",
+		"-d", `{"a":"{{BODY_UNDEFINED}}","b":"{{KNOWN}}","c":"{{URL_UNDEFINED}}"}`,
+		"http://example.com/{{URL_UNDEFINED}}",
+	}, &stderr)
+	if err != nil {
+		t.Fatalf("ParseWith() error = %v", err)
+	}
+	if !strings.Contains(cfg.Data, `"b":"ok"`) {
+		t.Errorf("Data = %q, KNOWN should be expanded", cfg.Data)
+	}
+	for _, name := range []string{"HDR_UNDEFINED", "BODY_UNDEFINED", "URL_UNDEFINED"} {
+		if got := strings.Count(stderr.String(), "undefined variable: "+name+"\n"); got != 1 {
+			t.Errorf("warning for %s printed %d times, want 1; stderr:\n%s", name, got, stderr.String())
+		}
+	}
+	if strings.Contains(stderr.String(), "KNOWN") {
+		t.Errorf("defined variable reported as undefined:\n%s", stderr.String())
 	}
 }

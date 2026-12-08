@@ -64,30 +64,31 @@ func (e *RequestExecutor) Execute(params RequestParams) (*response.ResponseData,
 		vars[k] = v
 	}
 
-	// Expand {{VAR}} variables in URL, headers, and body before validation
-	expandedURL := params.URL
-	expandedHeaders := params.Headers
-	expandedBody := params.Body
-	expandedFields := params.FormFields
-	if len(vars) > 0 {
-		expander := variables.New()
-		expander.SetAll(vars)
-		expandedURL = expander.Expand(params.URL)
-		expandedHeaders = expander.ExpandHeaders(params.Headers)
-		expandedBody = expander.Expand(params.Body)
-		for i := range params.FormFields {
-			params.FormFields[i].Value = expander.Expand(params.FormFields[i].Value)
-			params.FormFields[i].FileName = expander.Expand(params.FormFields[i].FileName)
+	// Expand {{VAR}} variables in URL, headers, body and form fields. The
+	// expander never reads the process environment: collections and imported
+	// specs are untrusted templates and must not be able to exfiltrate
+	// secrets such as {{AWS_SECRET_ACCESS_KEY}}. Variables that remain
+	// undefined are reported to the caller.
+	expander := variables.NewIsolated()
+	expander.SetAll(vars)
+	var undefined variables.UndefinedSet
+	expandedURL := expander.ExpandReport(params.URL, undefined.Add)
+	expandedHeaders := expander.ExpandHeadersReport(params.Headers, undefined.Add)
+	expandedBody := expander.ExpandReport(params.Body, undefined.Add)
+	// Copy the fields: the caller's slice must stay untouched.
+	var expandedFields []config.FormField
+	if params.FormFields != nil {
+		expandedFields = make([]config.FormField, len(params.FormFields))
+		for i, field := range params.FormFields {
+			field.Value = expander.ExpandReport(field.Value, undefined.Add)
+			field.FileName = expander.ExpandReport(field.FileName, undefined.Add)
+			expandedFields[i] = field
 		}
-		expandedFields = params.FormFields
 	}
 
-	// Validate
-	if err := request.ValidateURL(expandedURL); err != nil {
-		return nil, fmt.Errorf("invalid URL: %w", err)
-	}
+	// Validate. The URL is validated (once) by request.Build in the client.
 	if err := request.ValidateMethod(method); err != nil {
-		return nil, err
+		return nil, withUndefined(err, &undefined)
 	}
 
 	// Default timeout to 30 seconds if not specified
@@ -121,8 +122,27 @@ func (e *RequestExecutor) Execute(params RequestParams) (*response.ResponseData,
 
 	c, err := client.New(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create client: %w", err)
+		return nil, withUndefined(fmt.Errorf("failed to create client: %w", err), &undefined)
 	}
 
-	return c.ExecuteForGUI()
+	data, err := c.ExecuteForGUI()
+	if err != nil {
+		return nil, withUndefined(err, &undefined)
+	}
+	if warning := undefined.Warning(); warning != "" {
+		if data.Warning != "" {
+			warning += "; " + data.Warning
+		}
+		data.Warning = warning
+	}
+	return data, nil
+}
+
+// withUndefined appends the undefined-variable note to err, since the
+// response (and its Warning) is not available when the request fails.
+func withUndefined(err error, undefined *variables.UndefinedSet) error {
+	if warning := undefined.Warning(); warning != "" {
+		return fmt.Errorf("%w (%s)", err, warning)
+	}
+	return err
 }

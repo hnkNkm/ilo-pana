@@ -168,21 +168,21 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 	expander := variables.New()
 	expander.SetAll(allVars)
 
-	// Expand variables in URL
-	expandedURL, warnings := expander.ExpandWithWarnings(targetURL)
-	for _, warning := range warnings {
-		fmt.Fprintf(stderr, "Warning: %s\n", warning)
-	}
+	// Expand variables in URL, headers and body, warning once per
+	// undefined variable.
+	var undefined variables.UndefinedSet
+	expandedURL := expander.ExpandReport(targetURL, undefined.Add)
 
-	// Parse and expand headers
 	parsedHeaders, err := parseHeaders(flags.headers, stderr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse headers: %w", err)
 	}
-	expandedHeaders := expander.ExpandHeaders(parsedHeaders)
+	expandedHeaders := expander.ExpandHeadersReport(parsedHeaders, undefined.Add)
+	expandedData := expander.ExpandReport(*flags.data, undefined.Add)
 
-	// Expand variables in data
-	expandedData := expander.Expand(*flags.data)
+	for _, name := range undefined.Names() {
+		fmt.Fprintf(stderr, "Warning: undefined variable: %s\n", name)
+	}
 
 	upperMethod := strings.ToUpper(*flags.method)
 

@@ -5,8 +5,12 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 )
+
+// pattern matches {{variable_name}} with optional spaces.
+var pattern = regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}`)
 
 // Expander handles variable expansion with multiple sources
 type Expander struct {
@@ -14,12 +18,22 @@ type Expander struct {
 	useEnv    bool
 }
 
-// New creates a new variable expander
+// New creates a variable expander that falls back to the process
+// environment for names it does not know (CLI behavior). An environment
+// variable that is set but empty counts as defined.
 func New() *Expander {
 	return &Expander{
 		variables: make(map[string]string),
 		useEnv:    true,
 	}
+}
+
+// NewIsolated creates a variable expander that only knows the variables set
+// on it and never reads the process environment. Use it for untrusted
+// templates (GUI collections, imported specs), where a {{NAME}} must not be
+// able to pull a secret such as an AWS key from the environment.
+func NewIsolated() *Expander {
+	return &Expander{variables: make(map[string]string)}
 }
 
 // Set adds or updates a variable
@@ -43,33 +57,29 @@ func (e *Expander) Get(key string) (string, bool) {
 
 	// Then check environment variables if enabled
 	if e.useEnv {
-		if val := os.Getenv(key); val != "" {
-			return val, true
-		}
+		return os.LookupEnv(key)
 	}
 
 	return "", false
 }
 
-// Expand replaces all {{variable}} patterns in the input string
+// Expand replaces all {{variable}} patterns in the input string. Undefined
+// variables pass through unchanged.
 func (e *Expander) Expand(input string) string {
-	// Pattern matches {{variable_name}} with optional spaces
-	pattern := regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}`)
+	return e.ExpandReport(input, nil)
+}
 
+// ExpandReport is Expand that calls report with the name of every undefined
+// variable it leaves in place (once per occurrence). report may be nil.
+func (e *Expander) ExpandReport(input string, report func(name string)) string {
 	return pattern.ReplaceAllStringFunc(input, func(match string) string {
-		// Extract variable name from match
-		submatches := pattern.FindStringSubmatch(match)
-		if len(submatches) < 2 {
-			return match
-		}
-
-		varName := submatches[1]
+		varName := pattern.FindStringSubmatch(match)[1]
 		if value, ok := e.Get(varName); ok {
 			return value
 		}
-
-		// Return original if variable not found
-		// This allows for undefined variables to pass through
+		if report != nil {
+			report(varName)
+		}
 		return match
 	})
 }
@@ -77,34 +87,64 @@ func (e *Expander) Expand(input string) string {
 // ExpandWithWarnings expands variables and collects warnings for undefined variables
 func (e *Expander) ExpandWithWarnings(input string) (string, []string) {
 	var warnings []string
-	pattern := regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}`)
-
-	result := pattern.ReplaceAllStringFunc(input, func(match string) string {
-		submatches := pattern.FindStringSubmatch(match)
-		if len(submatches) < 2 {
-			return match
-		}
-
-		varName := submatches[1]
-		if value, ok := e.Get(varName); ok {
-			return value
-		}
-
-		// Collect warning for undefined variable
-		warnings = append(warnings, fmt.Sprintf("undefined variable: %s", varName))
-		return match
+	result := e.ExpandReport(input, func(name string) {
+		warnings = append(warnings, "undefined variable: "+name)
 	})
-
 	return result, warnings
 }
 
 // ExpandHeaders expands variables in header values
 func (e *Expander) ExpandHeaders(headers map[string]string) map[string]string {
+	return e.ExpandHeadersReport(headers, nil)
+}
+
+// ExpandHeadersReport is ExpandHeaders that reports undefined variables like
+// ExpandReport. Headers are visited in sorted key order so the report order
+// is deterministic.
+func (e *Expander) ExpandHeadersReport(headers map[string]string, report func(name string)) map[string]string {
 	expanded := make(map[string]string, len(headers))
-	for key, value := range headers {
-		expanded[key] = e.Expand(value)
+	keys := make([]string, 0, len(headers))
+	for key := range headers {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		expanded[key] = e.ExpandReport(headers[key], report)
 	}
 	return expanded
+}
+
+// UndefinedSet collects undefined variable names across several expansions,
+// without duplicates.
+type UndefinedSet struct {
+	seen  map[string]bool
+	names []string
+}
+
+// Add records a name (usable as the report callback of the Expand*Report
+// methods).
+func (u *UndefinedSet) Add(name string) {
+	if u.seen == nil {
+		u.seen = make(map[string]bool)
+	}
+	if !u.seen[name] {
+		u.seen[name] = true
+		u.names = append(u.names, name)
+	}
+}
+
+// Names returns the collected names in first-seen order.
+func (u *UndefinedSet) Names() []string {
+	return u.names
+}
+
+// Warning formats the collected names as "undefined variables: A, B", or ""
+// when none were collected.
+func (u *UndefinedSet) Warning() string {
+	if len(u.names) == 0 {
+		return ""
+	}
+	return "undefined variables: " + strings.Join(u.names, ", ")
 }
 
 // ParseVariables parses key=value pairs from command line arguments
