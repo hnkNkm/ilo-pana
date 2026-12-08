@@ -1,47 +1,149 @@
-# AGENTS.md
+# Repository Guidelines
 
-**ilo-pana** — HTTP API testing tool (curl/HTTPie-like). One Go module `ilo-pana` (NOT a github.com path — internal imports look like `import "ilo-pana/internal/config"`).
+## Project Overview
 
-Two apps share `internal/`:
-- CLI: `cmd/ilo-pana` (main entrypoint, `session` subcommand in `cmd/ilo-pana/commands/`)
-- GUI: Wails v2 at the repo root (`wails.json`, `main.go`, `app.go`, Svelte 5/TS frontend in `frontend/`) — default `wails init` layout
+**ilo-pana** is an HTTP API testing tool (curl/HTTPie-like) with two front ends over one shared core:
 
-`CLAUDE.md` also exists but is partially stale — trust code over it (see Gotchas).
+- **CLI**: `cmd/ilo-pana` (flags + `session` subcommand).
+- **GUI**: Wails v2 desktop app at the repo root (`main.go`, `app.go`) with a Svelte 5 + TypeScript frontend in `frontend/`.
 
-## Commands
+Single Go module named `ilo-pana` (go 1.24.0, NOT a github.com path): imports look like `import "ilo-pana/internal/config"`. Go deps: `wails/v2`, `golang.org/x/net` (publicsuffix), `gopkg.in/yaml.v3`.
 
-```bash
-go build -o bin/ilo-pana ./cmd/ilo-pana   # CLI build
-go test ./...                             # all tests
-go test -v ./internal/config              # one package
-go test -run TestValidateURL ./internal/request  # one test
-go test -race ./...
+## Architecture & Data Flow
 
-# Frontend (run inside frontend/, pnpm only):
-pnpm install && pnpm check                # svelte-check typecheck
-pnpm build                                # outputs to frontend/dist
-
-# GUI (run at repo root):
-wails dev                                 # live dev (watches root, incl. internal/)
-wails build                               # production app
+```mermaid
+flowchart LR
+  CLI[cmd/ilo-pana] --> CFG[config.ParseWith] --> VAR[variables.Expander]
+  CFG --> ENVF[env.Loader .env]
+  CLI --> CL[client.New / Execute]
+  GUI[Svelte UI] --> AC[lib/app-client.ts] --> APP[app.go App] --> SVC[internal/service]
+  SVC --> EX[RequestExecutor] --> CL2[client.ExecuteForGUI]
+  CL --> REQ[request.Build]
+  CL --> RESP[response]
+  CL2 --> REQ
+  CL2 --> RESP
+  CL --> SES[session.Manager]
+  CL2 --> SES
+  SVC --> ST[collection/environment FileStorage] --> JS[jsonstore.Store T] --> FS[(~/.ilo-pana)]
+  SES --> FS
 ```
 
-Release: push a `v*` tag → GitHub Actions runs GoReleaser v2 (`.goreleaser.yml`). No lint config exists; `golangci-lint` (from the Nix flake) runs with defaults.
+Pattern call-outs:
+- **`App` (`app.go`) is a thin Wails facade.** No domain logic there. Logic goes in `internal/service`, which has no Wails types and is unit-tested without Wails. `App.ctx` is stored in `startup` but unused.
+- **`frontend/src/lib/app-client.ts` is the single frontend boundary to `$wailsjs`** (builds DTOs, calls bindings). Components never import `$wailsjs` directly.
+- **`client.Execute()` (CLI)** prints formatted output to stdout and honors `--fail`. **`client.ExecuteForGUI()`** returns `*response.ResponseData` and puts session-save problems in `.Warning`. GUI code must use the latter.
+- **DI**: storage interfaces (`collection.Storage`, `environment.Storage`, `session.Storage`) plus `service.Clock` (`service.RealClock()`). `NewFileStorage(dir)` takes a dir override; `""` means the default under `~/.ilo-pana/`.
+- **Persistence**: `jsonstore.Store[T]` (collections, environments) writes atomically (temp file + rename) with dirs 0700 and files 0600. `internal/session` has its own copy of this logic.
+- **Concurrency**: none. No goroutines, no `context` passed into `http.NewRequest`, no cancellation of in-flight GUI requests (only `TimeoutMs`, default 30 s, clamped to 300 s). No Wails events are emitted.
 
-## Gotchas (verified — don't relearn these)
+## Key Directories
 
-- **Fresh clone breaks `go build ./...`**: `main.go` has `//go:embed all:frontend/dist`, but `frontend/dist` is gitignored. Build the frontend first (`cd frontend && pnpm install && pnpm build`) or build only `./cmd/ilo-pana`.
-- **`internal/config/parser.go` was dead code and is deleted**: `HeaderParser`/`URLValidator` there had zero callers (its `URLValidator.Validate` rejected any URL containing `//`, i.e. every absolute URL). The live paths are `parseHeaders()` in `config.go` and `request.ValidateURL()` in `internal/request/request.go`. Edit those, not a parser.go.
-- **CLAUDE.md stale claims**: verbose mode is the `-v` flag (there is NO `API_TESTER_VERBOSE` env var); localhost/127.0.0.1 is NOT blocked — `request.ValidateURL` only prints a warning to stderr.
-- **Wails CLI comes from the Nix flake** (`wails` package in `flake.nix`, pinned via `flake.lock`). Do NOT `go install` it — a stray `~/go/bin/wails` shadows the nixpkgs one and is removed by design.
-- **`frontend/wailsjs/` is generated but committed**. After changing exported methods on `App` in `app.go`, regenerate bindings with `wails generate module` (or via `wails dev/build`), and commit the result.
-- Dev shell: Nix flake + direnv (`.envrc` = `use flake`) provides Go, nodejs_22, pnpm, wails CLI, Go tooling. After editing `flake.nix`, run `nix flake update nixpkgs` + `direnv reload`. Without Nix, install Go 1.24+, pnpm, and the wails CLI manually.
+| Path | Purpose | Used by |
+|---|---|---|
+| `cmd/ilo-pana/` (`commands/session.go`) | CLI entry; `session list/show/clear` | CLI |
+| `internal/config` | Flag parsing → `Config`, `BodyFormat`, `FormField`, `ErrUsage` | CLI (types shared) |
+| `internal/env` | `.env` file parser (`Loader`) | CLI via `config` |
+| `internal/variables` | `{{VAR}}` `Expander`, `ParseVariables` | CLI + GUI |
+| `internal/request` | `Build`, `ValidateURL`, `ValidateMethod`, multipart/urlencoded bodies | CLI + GUI |
+| `internal/client` | `New`, `Execute`, `ExecuteForGUI` | CLI + GUI |
+| `internal/response` | `ResponseData`, `Handler`, `SensitiveHeaders`, 10 MB cap (`MaxResponseSize`, GUI path only) | CLI + GUI |
+| `internal/session` | Cookie/header sessions (`Manager`, `FileStorage`, `CookieTracker`) | CLI; GUI via `client.New` |
+| `internal/jsonstore` | Generic `Store[T]`, `ErrNotFound`, `SanitizeName` | GUI |
+| `internal/collection`, `internal/environment` | Saved requests / named variable sets + `Storage` + `FileStorage` | GUI |
+| `internal/service` | `RequestExecutor`, `CollectionService`, `EnvironmentService`, `OpenAPIImporter`, `Clock` | GUI |
+| `internal/openapi`, `internal/curl`, `internal/assertion` | OpenAPI 3.x/Swagger 2 import; curl generate/parse; response assertions | GUI |
+| `frontend/src/` | `App.svelte` (state), `lib/components/` (feature components), `lib/components/ui/` (shadcn-svelte primitives), `lib/*.ts` (pure logic + tests) | GUI |
+| `frontend/wailsjs/` | Generated Wails bindings, committed | GUI |
 
-## Conventions
+## Development Commands
 
-- **Commit in work units**: split commits by logical unit of work (one issue / one feature / one bugfix per commit, or per-file-group when that maps to a unit). Do not batch unrelated changes into one commit, and do not leave multiple units uncommitted together. One branch can contain multiple unit commits.
-- CLI `client.Execute()` prints formatted output to stdout; `client.ExecuteForGUI()` returns structured `*response.ResponseData` — GUI bindings must use the latter.
-- Variable expansion `{{VAR}}`: CLI auto-loads `./.env` if present; precedence is `-var` flags > env file > system env.
-- Sessions persist to `~/.ilo-pana/sessions/` (files are 0600); session tests/fixtures must not touch the real home dir — `NewFileStorage(dir)` accepts an override.
-- Tests are table-driven with subtests; HTTP tests use `net/http/httptest` (no real network). `internal/session` and `cmd/` currently have no tests.
-- Sensitive headers (Authorization, X-API-Key, X-Auth-Token, Cookie, Set-Cookie) are masked in CLI output unless `-v`.
+```bash
+# Go (repo root)
+go build -o bin/ilo-pana ./cmd/ilo-pana          # CLI
+go test ./...                                    # all Go tests
+go test ./internal/... ./cmd/...                 # works without frontend/dist
+go test -run TestValidateURL ./internal/request  # single test
+go test -race ./...
+golangci-lint run                                # defaults only; no config file
+
+# Frontend (inside frontend/, pnpm only)
+pnpm install
+pnpm check        # svelte-check
+pnpm test         # vitest run
+pnpm build        # outputs frontend/dist (required before building the GUI)
+
+# GUI (repo root)
+wails dev         # live dev; wails.json runs `pnpm install` / `pnpm dev`
+wails build
+wails generate module   # regenerate frontend/wailsjs after changing App methods
+```
+
+Release: push a `v*` tag; `.github/workflows/release.yml` runs GoReleaser v2 (`.goreleaser.yml`, CLI only). There is no Makefile, no scripts/, and no CI for tests or lint.
+
+## Code Conventions & Common Patterns
+
+- **Errors**: wrap with `fmt.Errorf("context: %w", err)`. Sentinels and helpers:
+  - `config.ErrUsage`: `main.go` exits 2 and prints nothing more (the flag package already printed usage).
+  - `jsonstore.ErrNotFound` with `jsonstore.IsNotFound`; `collection.IsNotExist` and `environment.IsNotExist` delegate to it.
+  - `session.IsNotExist` is string-based (matches "not found"); session storage does not wrap a sentinel.
+  - Other errors are plain `fmt.Errorf`; there are no custom error types.
+- **Constructors** are `NewX` (`NewApp`, `NewManager`, `NewFileStorage`, `NewRequestExecutor(environments)`, `NewCollectionService(storage, clock)`); `client.New`, `variables.New`, `response.New` and `jsonstore.New[T](dir, kind)` follow the same idea.
+- **Variable expansion** `{{VAR}}` (regex `[a-zA-Z_][a-zA-Z0-9_]*`, spaces allowed). Undefined variables stay as literal `{{X}}`.
+  - CLI (`config.ParseWith`): `-var` > env file (`--env-file`, else `./.env` if present) > system env. Only the URL reports undefined-variable warnings; headers and body expand silently.
+  - GUI (`service.RequestExecutor.Execute`): request `Variables` > selected `Environment` > system env. The GUI never reads `.env`. If the merged variable map is empty, no expansion happens at all.
+- **Sensitive-header masking** has three different lists:
+  - `response.SensitiveHeaders`: authorization, x-api-key, x-auth-token, cookie, x-access-token, x-secret-key, proxy-authorization. It does NOT include Set-Cookie. Masked as first 6 chars + `***MASKED***` (or just `***MASKED***` for values of 10 chars or fewer). `-v` disables it in the CLI. The GUI always uses `Verbose=false`, so GUI headers are always masked.
+  - `session/storage.go: isSensitiveHeader` (substring match, for `session show`).
+  - `frontend/src/lib/request-draft.ts: SENSITIVE_HEADERS` (includes set-cookie; values are blanked in localStorage history).
+- **Wails DTOs**: `service.RequestParams` has no JSON tags, so the frontend sends PascalCase keys (`Method`, `URL`, `TimeoutMs`, ...). `config.FormField` has lowercase tags.
+- **Frontend state**: Svelte 5 runes (`$state`, `$derived`, `$props`). State lives in `App.svelte` and flows via props down and callbacks up (`onresponse`, `oncollectionchanged`, ...); there are no `svelte/store` stores. `RequestEditor` exposes `{snapshotDraft, applyDraft, send}` via `bind:this`.
+- **Persistence**: `~/.ilo-pana/{sessions,collections,environments}/<name>.json`. Names are sanitized (`/ \ .. ~ : * ? " < > |` become `_`), so colliding names share a file. Request history lives in `localStorage` key `ilo-pana-request-history` (max 10, deduped by method+URL). `RequestDraft` (`request-draft.ts`, `DRAFT_VERSION = 1`) is the shared format for history, collections and imports.
+- **Language**: English for code, comments, docs and commits.
+- **Commit in work units**: one issue/feature/bugfix per commit; don't batch unrelated changes or leave several units uncommitted together.
+
+## Important Files
+
+- `app.go`: all Wails-bound methods. `main.go`: Wails options and `//go:embed all:frontend/dist`.
+- `internal/client/client.go`: the shared request pipeline (`prepareRequest` → `doRequest` → `Execute`/`ExecuteForGUI`).
+- `internal/config/config.go`: all CLI flags (`newFlags`), header and variable parsing.
+- `internal/service/request.go`: GUI request execution, variable merging, timeout clamp.
+- `internal/jsonstore/store.go`: generic JSON storage.
+- `frontend/src/lib/app-client.ts`: frontend/Go boundary. `frontend/src/lib/request-draft.ts`: draft format.
+- `frontend/wailsjs/go/main/App.{js,d.ts}`, `frontend/wailsjs/go/models.ts`: generated.
+- `wails.json`, `flake.nix`, `.goreleaser.yml`, `.github/workflows/release.yml`.
+- `docs/*.md` (Japanese design/roadmap notes) are partly stale: not current truth.
+
+## Runtime/Tooling Preferences
+
+- Dev shell: Nix flake + direnv (`.envrc` = `use flake`) provides go, gopls, golangci-lint, delve, nodejs_22, pnpm, wails and svelte-language-server. After editing `flake.nix`: `nix flake update nixpkgs` + `direnv reload`. Without Nix, install Go 1.24+, Node, pnpm and the wails CLI manually.
+- **Wails CLI comes from the Nix flake.** Do NOT `go install` it: a stray `~/go/bin/wails` shadows the nixpkgs one.
+- **pnpm only** (`frontend/pnpm-lock.yaml`, v9). No `packageManager` field; don't add npm/yarn lockfiles.
+- Frontend: Vite 6, Svelte 5, Tailwind v4 via `@tailwindcss/vite` (no `tailwind.config.js`), shadcn-svelte (`frontend/components.json`) with bits-ui. Aliases `$lib` → `frontend/src/lib`, `$wailsjs` → `frontend/wailsjs` (also in `tsconfig.json`).
+- No eslint, prettier or golangci config exists. Many Go files are not gofmt-clean (e.g. `cmd/ilo-pana/main.go`, `internal/client/client.go`): don't reformat files you aren't otherwise changing.
+
+## Testing & QA
+
+- 19 Go test files; `go test ./...` passes. `cmd/ilo-pana` and `internal/session` have no test files; `commands/session_test.go` covers only `confirmClear`.
+- Style is mixed: some table-driven with `t.Run`, some plain table loops. No `testdata/` (fixtures are inline, e.g. OpenAPI specs as string consts), no build tags, no `t.Skip`, no `t.Parallel`.
+- HTTP tests use `net/http/httptest` (no real network): `app_test.go`, `internal/client`, `internal/service/request_executor_test.go`. `app_test.go` exercises the `App` facade end to end via `newTestApp(t)` with `t.TempDir()` storages.
+- Tests must never touch the real home dir: use `t.TempDir()` and `NewFileStorage(dir)`.
+- `internal/service/helpers_test.go` has `fixedClock` and a `failingEnvironmentStorage` fake for error paths. Reuse them.
+- `internal/variables` tests use `os.Setenv`; prefer `t.Setenv` for new tests. The client timeout test uses a 100 ms server delay against a 10 ms timeout.
+- Frontend: Vitest 4 with default config, 4 colocated pure-logic files `frontend/src/lib/{format,history,request-draft,url-utils}.test.ts`. No DOM/component tests (no jsdom/testing-library): keep testable logic in `lib/*.ts`, not in `.svelte`.
+- Before finishing: `go test ./...`, and for frontend changes `pnpm check && pnpm test` in `frontend/`.
+
+## Gotchas
+
+- **Fresh clone breaks `go build ./...`**: `main.go` embeds `frontend/dist`, which is gitignored. Run `cd frontend && pnpm install && pnpm build` first, or build only `./cmd/ilo-pana`.
+- **Adding or changing a bound method** needs three steps: edit `app.go`, run `wails generate module` (or `wails dev/build`) and commit the `frontend/wailsjs/` diff, and add a typed wrapper in `app-client.ts`. `Greet`, `ExecuteRequestSimple` and `ExecuteRequestWithTimeout` are bound but unused by the frontend.
+- **`internal/config/parser.go` was dead code and is deleted.** The live paths are `parseHeaders()` in `config.go` and `request.ValidateURL()` in `internal/request/request.go`; edit those. `ValidateURL` only warns on localhost/127.0.0.1/0.0.0.0/::1 (stderr); it does not block. In the GUI it runs twice (executor and `Build`), so the warning prints twice.
+- **Verbose is the `-v` flag.** There is no `API_TESTER_VERBOSE` env var, although `CLAUDE.md` still shows one.
+- **CLI flags must precede the URL** (Go `flag` stops at the first non-flag). Flags: `-X -d -H -var -timeout -v --env-file --session --session-new --session-save-headers --fail`. `--fail` exits 1 on HTTP ≥ 400. Exit codes: 2 for flag errors, 1 for other errors.
+- **`ilo-pana --help`/`-h` prints only a short help** (`printHelp` in `main.go`); full flag usage appears only on parse errors or a missing URL.
+- **`--session-new` does not overwrite an existing session** (flag text and README say it does). A corrupt session file without `--session-new` is silently treated as empty. Session cookies loaded from disk are not re-saved: `Manager.Save` writes only cookies seen in the current process. [from code reading, not run]
+- **`session clear` accepts `--force` or `-y`, not `-f`**, despite the help text. Its flags (and `session show -v/--verbose`) must precede the name: `ilo-pana session clear --force <name>`, because each uses its own `flag.FlagSet` and `flag` stops at the first non-flag (`commands/session.go`: `fs.Parse(args)` then `fs.Arg(0)`).
+- **`internal/session` duplicates `jsonstore` logic** (atomic write, `SanitizeName`) and is untested. Several of its exports are unused (`GetHeaders`, `SetVariable`, `GetVariable`, `Clear`, `CookieTracker.GetCookiesForURL`), as are `env.LoadMultiple`, `Loader.Merge`, `Loader.Get` and `Expander.Set`. `Config.Variables` and `Config.EnvFile` are set but never read.
+- **CLI body reading is unbounded** (`response.Handler.Process`); only `ProcessToStruct` (GUI) enforces the 10 MB limit.
+- `request.ValidMethods` includes TRACE and CONNECT, though `-X` help lists only 7 methods.
+- **Release/CI**: `release.yml` pins Go `1.21` (go.mod is 1.24.0). GoReleaser builds the CLI only (`CGO_ENABLED=0`, linux/darwin/windows × amd64/arm64). Its ldflags `-X main.version/commit/date` target variables that don't exist, and the archive lists `LICENSE*` but no LICENSE file exists.
+- **Stale docs**: `README.md` is CLI-only (omits the GUI and `--fail`); `CLAUDE.md` is outdated (see above); `docs/` are partly stale. Trust the code.
