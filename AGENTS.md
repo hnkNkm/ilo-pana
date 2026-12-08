@@ -31,7 +31,7 @@ flowchart LR
 Pattern call-outs:
 - **`App` (`app.go`) is a thin Wails facade.** No domain logic there. Logic goes in `internal/service`, which has no Wails types and is unit-tested without Wails. `App.ctx` is stored in `startup` but unused.
 - **`frontend/src/lib/app-client.ts` is the single frontend boundary to `$wailsjs`** (builds DTOs, calls bindings). Components never import `$wailsjs` directly.
-- **`client.Execute()` (CLI)** prints formatted output to stdout and honors `--fail`. **`client.ExecuteForGUI()`** returns `*response.ResponseData` and puts session-save problems in `.Warning`. GUI code must use the latter.
+- **`client.Do(ctx)` is the single execution path.** It returns a `*client.Result` (final URL, proto, status, sorted multi-value response headers, body + `Truncated`, elapsed, redirect hops, and the request as written on the wire captured with `httptrace.WroteHeaderField`). `Execute`/`ExecuteContext` (CLI printing, honors `--fail`) and `ExecuteForGUI`/`ExecuteForGUIContext` (builds `*response.ResponseData` through `response.Handler.BuildData`, 10 MB cap, session-save problems in `.Warning`) are thin adapters. GUI code must use the latter.
 - **DI**: storage interfaces (`collection.Storage`, `environment.Storage`, `session.Storage`) plus `service.Clock` (`service.RealClock()`). `NewFileStorage(dir)` takes a dir override; `""` means the default under `~/.ilo-pana/`.
 - **Persistence**: `jsonstore.Store[T]` (collections, environments) writes atomically (temp file + rename) with dirs 0700 and files 0600. `internal/session` is built on the same store. Writers to one directory share a process-wide lock; `Store.Update(name, fn)` is the atomic read-modify-write used by the services and session `Save`. Writes reject names that `SanitizeName` would alter (and new names differing only by case); existing files still load.
 - **Concurrency**: Wails runs bound calls concurrently, hence the per-directory store lock. `client.ExecuteContext` / `ExecuteForGUIContext` accept a `context.Context` for cancellation (not yet wired to the GUI); otherwise only `TimeoutMs` (default 30 s, clamped to 300 s) bounds a request. No Wails events are emitted.
@@ -45,8 +45,8 @@ Pattern call-outs:
 | `internal/env` | `.env` file parser (`Loader`) | CLI via `config` |
 | `internal/variables` | `{{VAR}}` `Expander`, `ParseVariables` | CLI + GUI |
 | `internal/request` | `Build`, `ValidateURL`, `ValidateMethod`, multipart/urlencoded bodies | CLI + GUI |
-| `internal/client` | `New`, `Execute`, `ExecuteForGUI` | CLI + GUI |
-| `internal/response` | `ResponseData`, `Handler`, 10 MB cap (`MaxResponseSize`, GUI path only) | CLI + GUI |
+| `internal/client` | `New`, `Do`, `Execute`, `ExecuteForGUI`, `Result` | CLI + GUI |
+| `internal/response` | `ResponseData`, `Handler.BuildData`, `MaskValue`, 10 MB cap (`MaxResponseSize`, GUI path only) | CLI + GUI |
 | `internal/session` | Cookie/header sessions (`Manager`, `FileStorage`, recording cookie jar) | CLI; GUI via `client.New` |
 | `internal/sensitive` | `IsSensitiveHeader`, `ShouldStripOnRedirect`: the one list of secret header names | response, session, client |
 | `internal/jsonstore` | Generic `Store[T]`, `ErrNotFound`, `SanitizeName` | GUI |
@@ -106,7 +106,7 @@ Release: push a `v*` tag; `.github/workflows/release.yml` runs GoReleaser v2 (`.
 ## Important Files
 
 - `app.go`: all Wails-bound methods. `main.go`: Wails options and `//go:embed all:frontend/dist`.
-- `internal/client/client.go`: the shared request pipeline (`prepareRequest` → `doRequest` → `Execute`/`ExecuteForGUI`).
+- `internal/client/client.go` (`New`, redirect policy, adapters) and `do.go` (`Do`, trace recorder): the shared request pipeline.
 - `internal/config/config.go`: all CLI flags (`newFlags`), header and variable parsing.
 - `internal/service/request.go`: GUI request execution, variable merging, timeout clamp.
 - `internal/jsonstore/store.go`: generic JSON storage.
@@ -144,7 +144,7 @@ Release: push a `v*` tag; `.github/workflows/release.yml` runs GoReleaser v2 (`.
 - **Sessions**: `--session NAME` creates a missing session on first save; `--session-new` (`RequestParams.SessionNew`) discards the stored one; a corrupt file is an error (file untouched) suggesting `--session-new`. A recording `http.CookieJar` wrapper journals every `SetCookies` (including redirect hops); `Save` merges that journal into the file (Max-Age/Expires, deletions, expired pruning, host-only flag). The directory is injectable (`Config.SessionDir`, `RequestExecutor.SessionDir`).
 - **`session clear` accepts `-f`, `-y` or `--force`.** Its flags (and `session show -v/--verbose`) must precede the name: `ilo-pana session clear --force <name>`, because each uses its own `flag.FlagSet` and `flag` stops at the first non-flag (`commands/session.go`: `fs.Parse(args)` then `fs.Arg(0)`).
 - `Config.Variables` is set (CLI and `service.RequestExecutor`) but never read. `deadcode ./...` (in the Nix shell) lists unreachable functions; `assertion.Kinds` is intentionally unused until the UI consumes it.
-- **CLI body reading is unbounded** (`response.Handler.Process`); only `ProcessToStruct` (GUI) enforces the 10 MB limit.
+- **CLI body reading is unbounded** (`Client.MaxBodyBytes` is 0 for `Do`); `ExecuteForGUI` enforces the 10 MB limit.
 - `config.Methods` is the single method list (`-X` help and `request.ValidMethods`); it includes TRACE and CONNECT.
 - **Release/CI**: `release.yml` pins Go `1.21` (go.mod is 1.24.0). GoReleaser builds the CLI only (`CGO_ENABLED=0`, linux/darwin/windows × amd64/arm64). Its ldflags `-X main.version/commit/date` target variables that don't exist, and the archive lists `LICENSE*` but no LICENSE file exists.
 - **Stale docs**: `README.md` is CLI-only (omits the GUI and `--fail`); `CLAUDE.md` is outdated (see above); `docs/` are partly stale. Trust the code.

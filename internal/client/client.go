@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"time"
+	"os"
 
 	"ilo-pana/internal/config"
 	"ilo-pana/internal/request"
@@ -23,6 +23,10 @@ type Client struct {
 	httpClient *http.Client
 	config     *config.Config
 	session    *session.Manager
+
+	// MaxBodyBytes limits how much of a response body Do keeps; 0 means no
+	// limit. ExecuteForGUI always applies response.MaxResponseSize.
+	MaxBodyBytes int64
 }
 
 // New creates a new HTTP client with the specified configuration
@@ -64,6 +68,10 @@ func New(cfg *config.Config) (*Client, error) {
 // Headers are compared against the initial request: net/http rebuilds each
 // hop's headers from it, so a chain A -> B -> C is judged against A.
 func checkRedirect(req *http.Request, via []*http.Request) error {
+	if rec := recorderFrom(req); rec != nil && req.Response != nil {
+		prev := via[len(via)-1]
+		rec.addRedirect(Hop{Method: prev.Method, URL: prev.URL.String(), StatusCode: req.Response.StatusCode})
+	}
 	if len(via) >= maxRedirects {
 		return fmt.Errorf("stopped after %d redirects", maxRedirects)
 	}
@@ -100,15 +108,6 @@ func effectivePort(u *url.URL) string {
 	return "80"
 }
 
-// executionResult carries the raw response and any non-fatal issues from the
-// shared execution path.
-type executionResult struct {
-	req            *http.Request
-	resp           *http.Response
-	elapsed        time.Duration
-	sessionSaveErr error
-}
-
 // prepareRequest builds the HTTP request and applies session headers.
 func (c *Client) prepareRequest(ctx context.Context) (*http.Request, error) {
 	req, err := request.Build(c.config)
@@ -127,60 +126,31 @@ func (c *Client) prepareRequest(ctx context.Context) (*http.Request, error) {
 	return req, nil
 }
 
-// doRequest sends the request and processes the session response. A session
-// save failure is reported on the result, never fatal.
-func (c *Client) doRequest(req *http.Request) (*executionResult, error) {
-	startTime := time.Now()
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
-	}
-	elapsed := time.Since(startTime)
-
-	var sessionSaveErr error
-	if c.session != nil {
-		sessionSaveErr = c.session.Save()
-	}
-
-	return &executionResult{req: req, resp: resp, elapsed: elapsed, sessionSaveErr: sessionSaveErr}, nil
-}
-
 // Execute performs the HTTP request and handles the response
 func (c *Client) Execute() error {
 	return c.ExecuteContext(context.Background())
 }
 
-// ExecuteContext is Execute with cancellation: cancelling ctx aborts the
-// request, including a response body that is still being read.
+// ExecuteContext runs the request through Do and prints the outcome for the
+// CLI. Cancelling ctx aborts the request, including a response body that is
+// still being read.
 func (c *Client) ExecuteContext(ctx context.Context) error {
-	req, err := c.prepareRequest(ctx)
+	result, err := c.Do(ctx)
+	if result != nil {
+		printResult(os.Stdout, result, c.config.Verbose, err == nil)
+	}
 	if err != nil {
 		return err
 	}
 
-	// Print request details
-	response.PrintRequest(c.config.Method, c.config.URL, req.Header, c.config.Data, c.config.Verbose)
-
-	result, err := c.doRequest(req)
-	if err != nil {
-		return err
-	}
-	defer result.resp.Body.Close()
-
-	if result.sessionSaveErr != nil {
+	if result.SessionSaveErr != nil {
 		// Log warning but don't fail the request
-		fmt.Printf("Warning: failed to save session: %v\n", result.sessionSaveErr)
-	}
-
-	// Process and print the response
-	handler := response.New(c.config.Verbose)
-	if err := handler.Process(result.resp, result.elapsed); err != nil {
-		return fmt.Errorf("failed to process response: %w", err)
+		fmt.Printf("Warning: failed to save session: %v\n", result.SessionSaveErr)
 	}
 
 	// Fail on HTTP error status codes when --fail is set
-	if c.config.FailStatus && result.resp.StatusCode >= 400 {
-		return fmt.Errorf("request failed with HTTP status %d", result.resp.StatusCode)
+	if c.config.FailStatus && result.StatusCode >= 400 {
+		return fmt.Errorf("request failed with HTTP status %d", result.StatusCode)
 	}
 
 	return nil
@@ -191,27 +161,19 @@ func (c *Client) ExecuteForGUI() (*response.ResponseData, error) {
 	return c.ExecuteForGUIContext(context.Background())
 }
 
-// ExecuteForGUIContext is ExecuteForGUI with cancellation: cancelling ctx
-// aborts the request, including a response body that is still being read.
+// ExecuteForGUIContext runs the request through Do (with the GUI's response
+// size limit) and converts the Result to response.ResponseData. Cancelling
+// ctx aborts the request, including a response body that is still being read.
 func (c *Client) ExecuteForGUIContext(ctx context.Context) (*response.ResponseData, error) {
-	req, err := c.prepareRequest(ctx)
+	result, err := c.do(ctx, response.MaxResponseSize)
 	if err != nil {
 		return nil, err
 	}
 
-	result, err := c.doRequest(req)
-	if err != nil {
-		return nil, err
-	}
-	defer result.resp.Body.Close()
-
-	handler := response.New(c.config.Verbose)
-	data, err := handler.ProcessToStruct(result.resp, result.elapsed)
-	if err != nil {
-		return nil, err
-	}
-	if result.sessionSaveErr != nil {
-		data.Warning = fmt.Sprintf("failed to save session: %v", result.sessionSaveErr)
+	data := response.New(c.config.Verbose).BuildData(
+		result.StatusCode, result.Status, result.HeaderMap(), result.Body, result.Truncated, result.Elapsed)
+	if result.SessionSaveErr != nil {
+		data.Warning = fmt.Sprintf("failed to save session: %v", result.SessionSaveErr)
 	}
 	return data, nil
 }

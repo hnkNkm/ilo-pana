@@ -4,7 +4,6 @@ package response
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -35,11 +34,14 @@ func New(verbose bool) *Handler {
 // MaxResponseSize is the maximum response body size (10MB)
 const MaxResponseSize = 10 * 1024 * 1024
 
-// ProcessToStruct processes the HTTP response and returns structured data for GUI
-func (h *Handler) ProcessToStruct(resp *http.Response, elapsed time.Duration) (*ResponseData, error) {
+// BuildData converts a received response into the structured form used by
+// the GUI. Header values are masked unless the handler is verbose, a JSON
+// body is pretty-printed, and a body that was cut at MaxResponseSize
+// (truncated) is replaced by an explanatory message.
+func (h *Handler) BuildData(statusCode int, status string, header http.Header, body []byte, truncated bool, elapsed time.Duration) *ResponseData {
 	// Collect headers with masking
 	headers := make(map[string]string)
-	for key, values := range resp.Header {
+	for key, values := range header {
 		masked := make([]string, len(values))
 		for i, v := range values {
 			masked[i] = h.maskSensitiveValue(key, v)
@@ -47,19 +49,12 @@ func (h *Handler) ProcessToStruct(resp *http.Response, elapsed time.Duration) (*
 		headers[key] = strings.Join(masked, ", ")
 	}
 
-	// Read response body with size limit
-	limitedReader := io.LimitReader(resp.Body, MaxResponseSize+1)
-	respBody, err := io.ReadAll(limitedReader)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
-	}
-
 	bodyStr := ""
-	if len(respBody) > MaxResponseSize {
-		// Response exceeds size limit
-		actualSize := len(respBody)
-		contentType := resp.Header.Get("Content-Type")
-
+	contentType := header.Get("Content-Type")
+	if truncated {
+		// The reader stops one byte past the limit, which is the size
+		// reported here.
+		actualSize := len(body) + 1
 		if strings.Contains(contentType, "application/json") {
 			// For JSON, don't show truncated content as it would be invalid
 			bodyStr = fmt.Sprintf(
@@ -77,25 +72,24 @@ func (h *Handler) ProcessToStruct(resp *http.Response, elapsed time.Duration) (*
 				"[TRUNCATED RESPONSE - showing first %d MB of %d bytes total]\n\n%s\n\n[... %d bytes truncated ...]",
 				MaxResponseSize/(1024*1024),
 				actualSize,
-				string(respBody[:MaxResponseSize]),
+				string(body[:MaxResponseSize]),
 				actualSize-MaxResponseSize)
 		}
-	} else if len(respBody) > 0 {
-		contentType := resp.Header.Get("Content-Type")
+	} else if len(body) > 0 {
 		if strings.Contains(contentType, "application/json") {
-			bodyStr = formatJSONAsString(string(respBody))
+			bodyStr = formatJSONAsString(string(body))
 		} else {
-			bodyStr = string(respBody)
+			bodyStr = string(body)
 		}
 	}
 
 	return &ResponseData{
-		StatusCode: resp.StatusCode,
-		Status:     resp.Status,
+		StatusCode: statusCode,
+		Status:     status,
 		Headers:    headers,
 		Body:       bodyStr,
 		ElapsedMs:  elapsed.Milliseconds(),
-	}, nil
+	}
 }
 
 // formatJSONAsString pretty-prints JSON and returns as string
@@ -111,118 +105,23 @@ func formatJSONAsString(jsonStr string) string {
 	return string(prettyJSON)
 }
 
-// Process handles the HTTP response and prints it
-func (h *Handler) Process(resp *http.Response, elapsed time.Duration) error {
-	// Print status line with timing
-	fmt.Printf("← HTTP/%d.%d %s (%.2fs)\n",
-		resp.ProtoMajor, resp.ProtoMinor, resp.Status, elapsed.Seconds())
-
-	// Print response headers
-	for key, values := range resp.Header {
-		for _, value := range values {
-			displayValue := h.maskSensitiveValue(key, value)
-			fmt.Printf("← %s: %s\n", key, displayValue)
-		}
-	}
-	fmt.Println()
-
-	// Read and print response body
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("failed to read response body: %w", err)
-	}
-
-	if len(respBody) == 0 {
-		fmt.Println("← (empty response body)")
-		return nil
-	}
-
-	// Pretty print based on content type
-	contentType := resp.Header.Get("Content-Type")
-	if strings.Contains(contentType, "application/json") {
-		if err := PrettyPrintJSON("", string(respBody)); err != nil {
-			// Fall back to raw output if JSON parsing fails
-			fmt.Println(string(respBody))
-		}
-	} else {
-		fmt.Println(string(respBody))
-	}
-
-	return nil
-}
-
 // maskSensitiveValue masks sensitive header values unless verbose mode is enabled
 func (h *Handler) maskSensitiveValue(key, value string) string {
 	if h.Verbose {
 		return value
 	}
+	return MaskValue(key, value)
+}
 
+// MaskValue masks the value of a sensitive header: the first 6 characters
+// followed by ***MASKED***, or just ***MASKED*** for values of 10 characters
+// or fewer. Other headers are returned unchanged.
+func MaskValue(key, value string) string {
 	if sensitive.IsSensitiveHeader(key) {
 		if len(value) > 10 {
 			return value[:6] + "***MASKED***"
 		}
 		return "***MASKED***"
 	}
-
 	return value
-}
-
-// PrettyPrintJSON attempts to pretty-print JSON data
-func PrettyPrintJSON(prefix, jsonStr string) error {
-	var data interface{}
-	if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
-		return err
-	}
-
-	prettyJSON, err := json.MarshalIndent(data, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	if prefix != "" {
-		lines := strings.Split(string(prettyJSON), "\n")
-		for _, line := range lines {
-			if line != "" {
-				fmt.Printf("%s%s\n", prefix, line)
-			}
-		}
-	} else {
-		fmt.Println(string(prettyJSON))
-	}
-
-	return nil
-}
-
-// PrintRequest prints the request details to stdout
-func PrintRequest(method, url string, headers http.Header, data string, verbose bool) {
-	fmt.Printf("\n→ %s %s\n", method, url)
-
-	handler := &Handler{Verbose: verbose}
-
-	// Print headers with sensitive value masking
-	for key, values := range headers {
-		for _, value := range values {
-			displayValue := handler.maskSensitiveValue(key, value)
-			fmt.Printf("→ %s: %s\n", key, displayValue)
-		}
-	}
-
-	// Print request body if present
-	if data != "" {
-		fmt.Printf("→\n")
-		// Pretty print JSON if possible
-		if isJSON(data) {
-			PrettyPrintJSON("→ ", data)
-		} else {
-			fmt.Printf("→ %s\n", data)
-		}
-	}
-	fmt.Println()
-}
-
-// isJSON is a helper to detect if a string is JSON
-func isJSON(s string) bool {
-	s = strings.TrimSpace(s)
-	return (strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}")) ||
-		(strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]"))
 }
