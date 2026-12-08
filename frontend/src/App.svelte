@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import SplitView from '$lib/components/SplitView.svelte';
 	import RequestEditor from '$lib/components/RequestEditor.svelte';
 	import ResponseViewer from '$lib/components/ResponseViewer.svelte';
 	import TopBar from '$lib/components/TopBar.svelte';
@@ -144,13 +145,18 @@
 		{#if ui.sidebarOpen}
 			<Sidebar />
 		{/if}
-		<main class="flex min-w-0 flex-1 flex-col">
-			<div class="max-h-[55%] shrink-0 overflow-y-auto border-b">
-				<RequestEditor />
-			</div>
-			<div class="min-h-0 flex-1">
-				<ResponseViewer result={app.lastResult} />
-			</div>
+		<main class="flex min-h-0 min-w-0 flex-1 flex-col">
+			<SplitView ratio={ui.splitRatio} oncommit={(r) => ui.setSplitRatio(r)} label="Resize the request and response panes">
+				{#snippet top()}
+					<!-- the request pane scrolls on its own; the URL bar stays pinned inside it -->
+					<div class="h-full overflow-y-auto" data-testid="request-pane">
+						<RequestEditor />
+					</div>
+				{/snippet}
+				{#snippet bottom()}
+					<ResponseViewer result={app.lastResult} />
+				{/snippet}
+			</SplitView>
 		</main>
 	</div>
 </div>

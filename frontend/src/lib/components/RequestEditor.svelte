@@ -21,9 +21,12 @@
 	{/if}
 {/snippet}
 
-<section class="space-y-3 p-3" aria-labelledby="request-heading">
+<section class="space-y-3 px-3 pb-3" aria-labelledby="request-heading">
 	<h2 id="request-heading" class="sr-only">Request</h2>
-	<UrlBar />
+	<!-- Pinned to the top of the scrolling request pane, so the URL and Send stay in reach with a tall body. -->
+	<div class="sticky top-0 z-20 -mx-3 border-b bg-background px-3 pb-2 pt-3">
+		<UrlBar />
+	</div>
 	<ResolvedUrl />
 
 	{#if request.blockedReason}

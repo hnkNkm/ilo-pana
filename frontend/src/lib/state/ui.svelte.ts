@@ -1,9 +1,11 @@
 // Presentation state: theme and layout. Persisted in localStorage.
 
 import { isMacPlatform } from '../shortcuts';
+import { parseRatio } from '../split';
 import { parseThemePreference, resolveTheme, THEME_KEY, type ResolvedTheme, type ThemePreference } from '../theme';
 
 const SIDEBAR_KEY = 'ilo-pana-sidebar-open';
+const SPLIT_KEY = 'ilo-pana-split-ratio';
 
 const storage = typeof localStorage === 'undefined' ? null : localStorage;
 
@@ -28,6 +30,8 @@ export class UiState {
 	systemPrefersDark = $state(false);
 	resolvedTheme = $derived<ResolvedTheme>(resolveTheme(this.theme, this.systemPrefersDark));
 	sidebarOpen = $state(read(SIDEBAR_KEY) !== 'false');
+	/** Share of the main area's height taken by the request pane. */
+	splitRatio = $state(parseRatio(read(SPLIT_KEY)));
 	saveDialogOpen = $state(false);
 	shortcutsOpen = $state(false);
 	/** A file is being dragged over the window. */
@@ -48,6 +52,11 @@ export class UiState {
 	openEnvironmentEditor(name: string) {
 		this.environmentEditTarget = name;
 		this.environmentDialogOpen = true;
+	}
+
+	setSplitRatio(ratio: number) {
+		this.splitRatio = ratio;
+		write(SPLIT_KEY, String(ratio));
 	}
 
 	toggleSidebar() {
