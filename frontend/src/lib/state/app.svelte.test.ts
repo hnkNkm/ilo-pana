@@ -7,6 +7,11 @@ vi.mock('./confirm.svelte', () => ({ confirm: { ask: vi.fn() } }));
 vi.mock('../app-client', () => ({
 	sendRequest: vi.fn(),
 	cancelRequest: vi.fn(),
+	readClipboard: vi.fn(),
+	writeClipboard: vi.fn(),
+	openImportFile: vi.fn(),
+	saveResponseToFile: vi.fn(),
+	exportCollectionToFile: vi.fn(),
 	evaluateAssertions: vi.fn(),
 	generateCurl: vi.fn(),
 	newAssertionRule: (p: object) => ({ ...p }),
@@ -153,12 +158,12 @@ describe('draft protection', () => {
 
 	it('importing a cURL command into a dirty editor asks first', async () => {
 		vi.mocked(client.importCurl).mockResolvedValue({ method: 'POST', url: 'https://e.com/c', headers: {}, body: '' } as unknown as client.CurlRequest);
-		Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { readText: async () => 'curl x', writeText: vi.fn() } }, configurable: true });
+		vi.mocked(client.readClipboard).mockResolvedValue('curl x');
 		req.url = 'https://e.com/mine';
 		ask.mockResolvedValueOnce(false);
-		await app.importCurlFromClipboard();
+		await app.importFromClipboard('curl');
 		expect(req.url).toBe('https://e.com/mine');
-		await app.importCurlFromClipboard();
+		await app.importFromClipboard('curl');
 		expect(req.url).toBe('https://e.com/c');
 	});
 });
@@ -176,8 +181,8 @@ describe('cURL import and export', () => {
 			],
 			warnings: ['form field "avatar": choose "a.png" again'],
 		} as unknown as client.CurlRequest);
-		Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { readText: async () => 'curl -F ...', writeText: vi.fn() } }, configurable: true });
-		await app.importCurlFromClipboard();
+		vi.mocked(client.readClipboard).mockResolvedValue('curl -F ...');
+		await app.importFromClipboard('curl');
 		expect(req.bodyFormat).toBe('form-data');
 		expect(req.formFields.map((f) => [f.key, f.type, f.fileReady])).toEqual([['name', 'text', false], ['avatar', 'file', false]]);
 		expect(req.blockedReason).toMatch(/"avatar"/);
@@ -186,13 +191,90 @@ describe('cURL import and export', () => {
 	});
 
 	it('Copy as cURL sends the full request input so the backend can resolve variables', async () => {
-		Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { readText: async () => '', writeText: vi.fn().mockResolvedValue(undefined) } }, configurable: true });
+		vi.mocked(client.writeClipboard).mockResolvedValue(undefined);
 		vi.mocked(client.generateCurl).mockResolvedValueOnce('curl x');
 		req.url = 'https://{{HOST}}/a';
 		req.environment = 'dev';
 		req.variables = [{ id: '1', key: 'HOST', value: 'h' }];
 		await app.copyAsCurl();
 		expect(vi.mocked(client.generateCurl).mock.calls[0][0]).toMatchObject({ url: 'https://{{HOST}}/a', environment: 'dev', variables: { HOST: 'h' } });
+	});
+});
+
+describe('file import and export', () => {
+	it('imports a collection picked in the native dialog, asking before replacing one', async () => {
+		app.collections = [collection('pokemon')];
+		vi.mocked(client.openImportFile).mockResolvedValue({ name: 'c.json', content: '{"name":"pokemon","requests":[]}' });
+		ask.mockResolvedValueOnce(false);
+		expect(await app.importFromFile('collection')).toBe(false);
+		expect(client.importCollection).not.toHaveBeenCalled();
+		expect(await app.importFromFile('collection')).toBe(true);
+		expect(client.importCollection).toHaveBeenCalledWith('{"name":"pokemon","requests":[]}');
+	});
+
+	it('a cancelled dialog does nothing and shows nothing', async () => {
+		vi.mocked(client.openImportFile).mockResolvedValue(null);
+		expect(await app.importFromFile('openapi')).toBe(false);
+		expect(client.importOpenAPI).not.toHaveBeenCalled();
+		expect(notify.error).not.toHaveBeenCalled();
+		expect(notify.success).not.toHaveBeenCalled();
+	});
+
+	it('imports an OpenAPI file from the dialog', async () => {
+		vi.mocked(client.openImportFile).mockResolvedValue({ name: 'api.yaml', content: 'openapi: 3.0.0' });
+		vi.mocked(client.importOpenAPI).mockResolvedValue(3);
+		expect(await app.importFromFile('openapi')).toBe(true);
+		expect(client.importOpenAPI).toHaveBeenCalledWith('openapi: 3.0.0', '');
+		expect(notify.success).toHaveBeenCalledWith(expect.stringContaining('3'));
+	});
+
+	it('dropped files are detected by content: collection, OpenAPI, cURL', async () => {
+		const file = (name: string, content: string) => new File([content], name);
+		vi.mocked(client.importOpenAPI).mockResolvedValue(1);
+		expect(await app.importDroppedFile(file('spec.json', '{"openapi":"3.0.0"}'))).toBe(true);
+		expect(client.importOpenAPI).toHaveBeenCalled();
+		expect(client.importCollection).not.toHaveBeenCalled();
+
+		expect(await app.importDroppedFile(file('c.json', '{"name":"n","requests":[]}'))).toBe(true);
+		expect(client.importCollection).toHaveBeenCalled();
+
+		vi.mocked(client.importCurl).mockResolvedValue({ method: 'GET', url: 'https://e.com/dropped', headers: {} } as unknown as client.CurlRequest);
+		expect(await app.importDroppedFile(file('r.sh', "curl 'https://e.com/dropped'"))).toBe(true);
+		expect(req.url).toBe('https://e.com/dropped');
+	});
+
+	it('dropped files that are not importable are reported', async () => {
+		expect(await app.importDroppedFile(new File(['x'], 'photo.png'))).toBe(false);
+		expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('photo.png'));
+	});
+
+	it('exports a collection to a file and reports the path; cancelling is silent', async () => {
+		const c = collection('pokemon', 'a');
+		vi.mocked(client.exportCollectionToFile).mockResolvedValueOnce('/tmp/pokemon.json');
+		expect(await app.exportCollectionToFile(c)).toBe(true);
+		expect(notify.success).toHaveBeenCalledWith(expect.stringContaining('/tmp/pokemon.json'));
+
+		vi.mocked(client.exportCollectionToFile).mockResolvedValueOnce('');
+		vi.mocked(notify.success).mockClear();
+		expect(await app.exportCollectionToFile(c)).toBe(false);
+		expect(notify.success).not.toHaveBeenCalled();
+	});
+
+	it('saves a response through the native dialog and surfaces failures', async () => {
+		vi.mocked(client.saveResponseToFile).mockResolvedValueOnce('/tmp/r.json');
+		await app.saveResponse('{}', 'r.json');
+		expect(client.saveResponseToFile).toHaveBeenCalledWith('{}', 'r.json');
+		expect(notify.success).toHaveBeenCalledWith(expect.stringContaining('/tmp/r.json'));
+
+		vi.mocked(client.saveResponseToFile).mockRejectedValueOnce(new Error('disk full'));
+		await app.saveResponse('{}', 'r.json');
+		expect(notify.error).toHaveBeenCalledWith('disk full');
+	});
+
+	it('clipboard export uses the native clipboard', async () => {
+		vi.mocked(client.exportCollection).mockResolvedValueOnce('{"name":"p"}');
+		await app.exportCollection(collection('p'));
+		expect(client.writeClipboard).toHaveBeenCalledWith('{"name":"p"}');
 	});
 });
 
@@ -241,19 +323,18 @@ describe('destructive actions', () => {
 
 	it('importing a collection over an existing name asks; failures become toasts', async () => {
 		app.collections = [collection('pokemon')];
-		Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { readText: async () => '{"name":"pokemon","requests":[]}', writeText: vi.fn() } }, configurable: true });
+		vi.mocked(client.readClipboard).mockResolvedValue('{"name":"pokemon","requests":[]}');
 		ask.mockResolvedValueOnce(false);
-		expect(await app.importCollectionFromClipboard()).toBe(false);
+		expect(await app.importFromClipboard('collection')).toBe(false);
 		expect(client.importCollection).not.toHaveBeenCalled();
 
 		vi.mocked(client.importCollection).mockRejectedValueOnce(new Error('bad json'));
-		expect(await app.importCollectionFromClipboard()).toBe(false);
+		expect(await app.importFromClipboard('collection')).toBe(false);
 		expect(notify.error).toHaveBeenCalledWith('bad json');
 	});
 
 	it('copy-as-cURL reports success and failure as toasts without touching the response', async () => {
-		const writeText = vi.fn().mockResolvedValue(undefined);
-		Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { readText: async () => '', writeText } }, configurable: true });
+		const writeText = vi.mocked(client.writeClipboard).mockResolvedValue(undefined);
 		vi.mocked(client.generateCurl).mockResolvedValueOnce('curl x');
 		sendRequest.mockResolvedValueOnce(response());
 		req.url = 'https://e.com';

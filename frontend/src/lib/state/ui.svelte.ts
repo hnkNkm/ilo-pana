@@ -30,6 +30,8 @@ export class UiState {
 	sidebarOpen = $state(read(SIDEBAR_KEY) !== 'false');
 	saveDialogOpen = $state(false);
 	shortcutsOpen = $state(false);
+	/** A file is being dragged over the window. */
+	dragging = $state(false);
 	/** Active request editor tab (params, headers, auth, variables, assertions, body). */
 	requestTab = $state('params');
 	isMac = typeof navigator !== 'undefined' && isMacPlatform(navigator.platform ?? '', navigator.userAgent ?? '');

@@ -4,6 +4,11 @@
 
 import {
 	cancelRequest,
+	exportCollectionToFile,
+	openImportFile,
+	readClipboard,
+	saveResponseToFile,
+	writeClipboard,
 	deleteCollection,
 	deleteRequest,
 	evaluateAssertions,
@@ -27,6 +32,7 @@ import {
 	type HistoryEntry,
 	type HistoryOutcome,
 } from '../history';
+import { detectImportKind, MAX_IMPORT_BYTES, type ImportKind } from '../import-detect';
 import {
 	importCollectionJson,
 	importCurlCommand,
@@ -159,7 +165,7 @@ export class AppState {
 		const req = this.req;
 		try {
 			const cmd = await generateCurl(req.toRequestInput());
-			await navigator.clipboard.writeText(cmd);
+			await writeClipboard(cmd);
 			notify.success('cURL command copied to clipboard');
 		} catch (e) {
 			notify.error(extractErrorMessage(e));
@@ -286,10 +292,12 @@ export class AppState {
 		}, true);
 	}
 
-	importCollectionFromClipboard() {
-		return this.runCollectionAction(async () => {
-			const json = await navigator.clipboard.readText();
-			const name = collectionNameFromJson(json);
+	// ---- Imports (clipboard, file dialog, drag and drop) --------------------
+
+	/** Imports text of one kind. Resolves to the success message, or false when the user declined. */
+	private async importAction(kind: ImportKind, content: string): Promise<string | false> {
+		if (kind === 'collection') {
+			const name = collectionNameFromJson(content);
 			if (wouldReplaceCollection(this.collections, name)) {
 				const replace = await confirm.ask({
 					title: 'Replace existing collection?',
@@ -299,22 +307,48 @@ export class AppState {
 				});
 				if (!replace) return false;
 			}
-			return importCollectionJson(json);
-		}, true);
+			const message = await importCollectionJson(content);
+			void this.refreshCollections();
+			return message;
+		}
+		if (kind === 'openapi') {
+			const message = await importOpenApiDocument(content, '');
+			void this.refreshCollections();
+			return message;
+		}
+		const { draft, message, warnings } = await importCurlCommand(content);
+		if (!(await this.confirmDiscard())) return false;
+		this.load(draft);
+		if (warnings.length > 0) notify.warning(`${warnings.length === 1 ? 'Note' : 'Notes'}: ${warnings.join(' · ')}`);
+		return message;
 	}
 
-	importCurlFromClipboard() {
+	/** Reads text from `source` (null = cancelled) and imports it as `kind`. */
+	private runImport(kind: ImportKind, source: () => Promise<string | null>) {
 		return this.runCollectionAction(async () => {
-			const { draft, message, warnings } = await importCurlCommand(await navigator.clipboard.readText());
-			if (!(await this.confirmDiscard())) return false;
-			this.load(draft);
-			if (warnings.length > 0) notify.warning(`${warnings.length === 1 ? 'Note' : 'Notes'}: ${warnings.join(' · ')}`);
-			return message;
+			const content = await source();
+			if (content === null) return false;
+			return this.importAction(kind, content);
 		});
 	}
 
-	importOpenApi(file: File, collectionName: string) {
-		return this.runCollectionAction(async () => importOpenApiDocument(await file.text(), collectionName), true);
+	importFromClipboard(kind: 'collection' | 'curl') {
+		return this.runImport(kind, () => readClipboard());
+	}
+
+	importFromFile(kind: ImportKind) {
+		return this.runImport(kind, async () => (await openImportFile(kind))?.content ?? null);
+	}
+
+	/** Imports a file dropped on the window; its type is detected from name and content. */
+	importDroppedFile(file: File) {
+		return this.runCollectionAction(async () => {
+			if (file.size > MAX_IMPORT_BYTES) throw new Error(`${file.name} is too large to import`);
+			const content = await file.text();
+			const kind = detectImportKind(file.name, content);
+			if (!kind) throw new Error(`${file.name} is not a collection, OpenAPI spec or cURL command`);
+			return this.importAction(kind, content);
+		});
 	}
 
 	removeSavedRequest(c: Collection, req: SavedRequest) {
@@ -355,9 +389,26 @@ export class AppState {
 
 	exportCollection(c: Collection) {
 		return this.runCollectionAction(async () => {
-			await navigator.clipboard.writeText(await exportCollection(c.name));
+			await writeClipboard(await exportCollection(c.name));
 			return `Exported "${c.name}" to clipboard.`;
 		});
+	}
+
+	exportCollectionToFile(c: Collection) {
+		return this.runCollectionAction(async () => {
+			const path = await exportCollectionToFile(c.name);
+			return path ? `Exported "${c.name}" to ${path}.` : false;
+		});
+	}
+
+	/** Saves a response body through the native save dialog. */
+	async saveResponse(body: string, suggestedName: string): Promise<void> {
+		try {
+			const path = await saveResponseToFile(body, suggestedName);
+			if (path) notify.success(`Saved response to ${path}`);
+		} catch (e) {
+			notify.error(extractErrorMessage(e));
+		}
 	}
 }
 

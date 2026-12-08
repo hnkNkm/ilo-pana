@@ -10,6 +10,7 @@ import {
 	EvaluateAssertions,
 	ExecuteRequest,
 	ExportCollection,
+	ExportCollectionToFile,
 	GenerateCurl,
 	GetCollection,
 	GetEnvironment,
@@ -18,9 +19,12 @@ import {
 	ImportOpenAPI,
 	ListCollections,
 	ListEnvironments,
+	OpenImportFile,
 	SaveEnvironment,
 	SaveRequest,
+	SaveResponseToFile,
 } from '$wailsjs/go/main/App';
+import { ClipboardGetText, ClipboardSetText } from '$wailsjs/runtime/runtime';
 import { assertion, collection, config, curl, environment, response, service } from '$wailsjs/go/models';
 
 export type ResponseData = response.ResponseData;
@@ -136,6 +140,47 @@ export async function importCurl(cmd: string): Promise<CurlRequest> {
 
 export async function importOpenAPI(content: string, collectionName: string): Promise<number> {
 	return ImportOpenAPI(content, collectionName);
+}
+
+// Clipboard (Wails runtime; the webview's navigator.clipboard is unreliable)
+
+function hasRuntimeClipboard(): boolean {
+	return typeof window !== 'undefined' && typeof (window as { runtime?: { ClipboardSetText?: unknown } }).runtime?.ClipboardSetText === 'function';
+}
+
+export async function readClipboard(): Promise<string> {
+	// Without the Wails runtime (plain browser dev server) fall back to the web API.
+	return hasRuntimeClipboard() ? ClipboardGetText() : navigator.clipboard.readText();
+}
+
+export async function writeClipboard(text: string): Promise<void> {
+	if (!hasRuntimeClipboard()) {
+		await navigator.clipboard.writeText(text);
+		return;
+	}
+	if (!(await ClipboardSetText(text))) throw new Error('Could not write to the clipboard');
+}
+
+// Native file dialogs
+
+export interface ImportedFile {
+	name: string;
+	content: string;
+}
+
+/** Asks where to save a response body; resolves to the chosen path, or '' when cancelled. */
+export async function saveResponseToFile(body: string, suggestedName: string): Promise<string> {
+	return SaveResponseToFile(body, suggestedName);
+}
+
+/** Asks where to save a collection as JSON; resolves to the chosen path, or '' when cancelled. */
+export async function exportCollectionToFile(name: string): Promise<string> {
+	return ExportCollectionToFile(name);
+}
+
+/** Lets the user pick a file to import; resolves to null when cancelled. */
+export async function openImportFile(kind: 'collection' | 'openapi' | 'curl'): Promise<ImportedFile | null> {
+	return (await OpenImportFile(kind)) ?? null;
 }
 
 // Collections

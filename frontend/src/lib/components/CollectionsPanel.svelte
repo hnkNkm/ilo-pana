@@ -2,6 +2,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Copy from '@lucide/svelte/icons/copy';
+	import Download from '@lucide/svelte/icons/download';
 	import { methodColorClass } from '$lib/format';
 	import { app } from '$lib/state/app.svelte';
 </script>
@@ -14,6 +15,9 @@
 				<div class="flex shrink-0 items-center">
 					<Button variant="ghost" size="icon" class="h-7 w-7" onclick={() => app.exportCollection(c)} aria-label={`Copy collection ${c.name} as JSON`} title="Copy collection JSON to clipboard">
 						<Copy class="h-3.5 w-3.5" />
+					</Button>
+					<Button variant="ghost" size="icon" class="h-7 w-7" onclick={() => app.exportCollectionToFile(c)} aria-label={`Save collection ${c.name} to a file`} title="Save collection to a file">
+						<Download class="h-3.5 w-3.5" />
 					</Button>
 					<Button variant="ghost" size="icon" class="h-7 w-7 text-destructive" onclick={() => app.removeCollection(c)} aria-label={`Delete collection ${c.name}`} title="Delete collection">
 						<Trash2 class="h-3.5 w-3.5" />

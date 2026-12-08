@@ -8,7 +8,8 @@
 	import { extractErrorMessage, formatBytes, formatJson, getStatusColor, utf8ByteLength } from '$lib/format';
 	import { notify } from '$lib/notify';
 	import { displayBody, downloadInfo, type LastResult } from '$lib/response-state';
-	import type { AssertionResult } from '$lib/app-client';
+	import { writeClipboard, type AssertionResult } from '$lib/app-client';
+	import { app } from '$lib/state/app.svelte';
 
 	let { result } = $props<{ result: LastResult }>();
 
@@ -31,7 +32,7 @@
 
 	async function copyResponse() {
 		try {
-			await navigator.clipboard.writeText(response);
+			await writeClipboard(response);
 			notify.success('Response body copied to clipboard');
 		} catch (e) {
 			notify.error(extractErrorMessage(e));
@@ -39,16 +40,8 @@
 	}
 
 	function downloadResponse() {
-		const { extension, mime } = downloadInfo(resp?.contentType ?? '');
-		const blob = new Blob([response], { type: mime });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = `response-${Date.now()}.${extension}`;
-		document.body.appendChild(a);
-		a.click();
-		document.body.removeChild(a);
-		URL.revokeObjectURL(url);
+		const { extension } = downloadInfo(resp?.contentType ?? '');
+		void app.saveResponse(response, `response-${Date.now()}.${extension}`);
 	}
 
 	const panelClass = 'min-h-0 flex-1 overflow-auto rounded-md border bg-muted/30 p-3 font-mono text-xs leading-relaxed';
@@ -80,7 +73,7 @@
 				<Button variant="ghost" size="icon" onclick={copyResponse} aria-label="Copy response body" title="Copy response body to clipboard">
 					<Copy class="h-4 w-4" />
 				</Button>
-				<Button variant="ghost" size="icon" onclick={downloadResponse} aria-label="Download response body" title="Download response body">
+				<Button variant="ghost" size="icon" onclick={downloadResponse} aria-label="Save response body to a file" title="Save response body to a file">
 					<Download class="h-4 w-4" />
 				</Button>
 			</div>
