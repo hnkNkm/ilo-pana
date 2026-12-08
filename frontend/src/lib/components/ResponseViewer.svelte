@@ -4,8 +4,11 @@
 	import { Button } from '$lib/components/ui/button';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
+	import CookiesPanel from '$lib/components/CookiesPanel.svelte';
 	import HeadersTable from '$lib/components/HeadersTable.svelte';
+	import RequestPanel from '$lib/components/RequestPanel.svelte';
 	import ResponseBody from '$lib/components/ResponseBody.svelte';
+	import TimingPanel from '$lib/components/TimingPanel.svelte';
 	import { extractErrorMessage, formatBytes, getStatusColor } from '$lib/format';
 	import { notify } from '$lib/notify';
 	import { downloadInfo, type LastResult } from '$lib/response-state';
@@ -76,12 +79,20 @@
 		{/if}
 
 		<Tabs value="body" class="min-h-0 flex-1 gap-0">
-			<TabsList class="grid w-full grid-cols-3">
+			<TabsList class="grid w-full grid-cols-6">
 				<TabsTrigger value="body">Body</TabsTrigger>
 				<TabsTrigger value="headers">
 					Headers
 					<span class="ml-1 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground" aria-label={`${resp.headers.length} headers`}>{resp.headers.length}</span>
 				</TabsTrigger>
+				<TabsTrigger value="cookies">
+					Cookies
+					{#if resp.cookies.length > 0}
+						<span class="ml-1 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground" aria-label={`${resp.cookies.length} cookies`}>{resp.cookies.length}</span>
+					{/if}
+				</TabsTrigger>
+				<TabsTrigger value="timing">Timing</TabsTrigger>
+				<TabsTrigger value="request">Request</TabsTrigger>
 				<TabsTrigger value="assertions">
 					Assertions
 					{#if assertionResults.length > 0}
@@ -99,6 +110,18 @@
 
 			<TabsContent value="headers" class="mt-2 min-h-0 flex-1 overflow-auto">
 				<HeadersTable headers={resp.headers} />
+			</TabsContent>
+
+			<TabsContent value="cookies" class="mt-2 min-h-0 flex-1 overflow-auto">
+				<CookiesPanel cookies={resp.cookies} />
+			</TabsContent>
+
+			<TabsContent value="timing" class="mt-2 min-h-0 flex-1 overflow-auto">
+				<TimingPanel timing={resp.timing} redirected={resp.redirects.length > 0} />
+			</TabsContent>
+
+			<TabsContent value="request" class="mt-2 min-h-0 flex-1 overflow-auto">
+				<RequestPanel {resp} />
 			</TabsContent>
 
 			<TabsContent value="assertions" class="mt-2 min-h-0 flex-1 overflow-auto">

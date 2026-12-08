@@ -10,6 +10,49 @@ export interface HeaderField {
 	value: string;
 }
 
+/** Phase breakdown in milliseconds. */
+export interface TimingInfo {
+	dnsMs: number;
+	connectMs: number;
+	tlsMs: number;
+	firstByteMs: number;
+	downloadMs: number;
+	totalMs: number;
+}
+
+/** The request as written to the connection; values are unmasked. */
+export interface SentRequestInfo {
+	method: string;
+	url: string;
+	headers: HeaderField[];
+	/** Full body length in bytes; -1 when unknown. */
+	bodySize: number;
+	/** The start of a text body ('' for none or binary). */
+	body: string;
+	bodyIsBinary: boolean;
+}
+
+export interface HopInfo {
+	method: string;
+	url: string;
+	statusCode: number;
+}
+
+export interface CookieInfo {
+	name: string;
+	value: string;
+	domain: string;
+	path: string;
+	/** RFC 3339 (UTC), '' for a session cookie. */
+	expires: string;
+	/** Seconds; 0 = not set, negative = delete. */
+	maxAge: number;
+	secure: boolean;
+	httpOnly: boolean;
+	sameSite: string;
+	raw: string;
+}
+
 /** The subset of the backend response (response.ResponseData) the panel needs. */
 export interface ResponseLike {
 	statusCode: number;
@@ -25,6 +68,10 @@ export interface ResponseLike {
 	isBinary: boolean;
 	elapsedMs: number;
 	warning?: string;
+	timing: TimingInfo;
+	request: SentRequestInfo;
+	redirects: HopInfo[];
+	cookies: CookieInfo[];
 }
 
 export type LastResult =
@@ -52,6 +99,11 @@ export type LastResult =
 			elapsedMs: number;
 			/** A note from the backend (e.g. undefined variables); '' when none. */
 			warning: string;
+			timing: TimingInfo;
+			request: SentRequestInfo;
+			/** Redirects followed before this response, in order. */
+			redirects: HopInfo[];
+			cookies: CookieInfo[];
 			assertionResults: AssertionResult[];
 	  }
 	| { kind: 'error'; message: string }
@@ -97,6 +149,10 @@ export function responseResult(data: ResponseLike, assertionResults: AssertionRe
 		isBinary: data.isBinary,
 		elapsedMs: data.elapsedMs,
 		warning: data.warning ?? '',
+		timing: data.timing,
+		request: data.request,
+		redirects: data.redirects ?? [],
+		cookies: data.cookies ?? [],
 		assertionResults,
 	};
 }

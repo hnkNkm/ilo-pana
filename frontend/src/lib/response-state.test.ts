@@ -12,6 +12,10 @@ const data = {
 	truncated: false,
 	isBinary: false,
 	contentType: 'text/plain; charset=utf-8',
+	timing: { dnsMs: 1, connectMs: 2, tlsMs: 3, firstByteMs: 10, downloadMs: 2, totalMs: 12 },
+	request: { method: 'GET', url: 'https://e.com/x', headers: [{ name: 'Accept', value: '*/*' }], bodySize: 0, body: '', bodyIsBinary: false },
+	redirects: [{ method: 'GET', url: 'https://e.com/old', statusCode: 301 }],
+	cookies: [],
 	headers: [
 		{ name: 'Content-Type', value: 'text/plain; charset=utf-8' },
 		{ name: 'Set-Cookie', value: 'a=1' },
@@ -38,6 +42,11 @@ describe('responseResult', () => {
 			'Set-Cookie=a=1',
 			'Set-Cookie=b=2',
 		]);
+	});
+
+	it('carries timing, the sent request, redirects and cookies', () => {
+		const r = responseResult(data, []);
+		expect(r).toMatchObject({ timing: { totalMs: 12 }, request: { method: 'GET' }, redirects: [{ statusCode: 301 }], cookies: [] });
 	});
 
 	it('carries binary bodies and warnings from the backend', () => {
