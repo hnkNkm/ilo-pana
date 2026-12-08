@@ -32,7 +32,9 @@
 	const notice = $derived(saveNotice(app.collections, collectionName, requestName));
 
 	async function save() {
-		if (await app.saveCurrentRequest(collectionName, requestName)) ui.saveDialogOpen = false;
+		// The submit button reads "Overwrite" in this case, which is the confirmation.
+		const overwriteConfirmed = notice.kind === 'overwrite';
+		if (await app.saveCurrentRequest(collectionName, requestName, { overwriteConfirmed })) ui.saveDialogOpen = false;
 	}
 </script>
 

@@ -470,9 +470,13 @@ export class AppState {
 		if (collectionName) this.tab.savedAs = { collection: collectionName, name: req.name };
 	}
 
-	saveCurrentRequest(collectionName: string, requestName: string): Promise<boolean> {
+	/**
+	 * Saves the shown request. Replacing an existing one needs a confirmation, unless the caller
+	 * already got it (`overwriteConfirmed`: the Save dialog's submit button reads "Overwrite").
+	 */
+	saveCurrentRequest(collectionName: string, requestName: string, { overwriteConfirmed = false } = {}): Promise<boolean> {
 		return this.runCollectionAction(async () => {
-			if (wouldOverwriteRequest(this.collections, collectionName, requestName)) {
+			if (!overwriteConfirmed && wouldOverwriteRequest(this.collections, collectionName, requestName)) {
 				const overwrite = await confirm.ask({
 					title: 'Overwrite saved request?',
 					description: `"${collectionName.trim()}" already has a request named "${requestName.trim()}". Saving replaces it.`,

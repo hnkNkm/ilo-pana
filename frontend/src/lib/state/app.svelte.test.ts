@@ -356,6 +356,15 @@ describe('destructive actions', () => {
 		expect(req.isDirty).toBe(false);
 	});
 
+	it('saving over an existing request does not ask again once the caller confirmed it', async () => {
+		app.collections = [collection('pokemon', 'get-pikachu')];
+		req.url = 'https://e.com';
+		ask.mockClear();
+		expect(await app.saveCurrentRequest('pokemon', 'get-pikachu', { overwriteConfirmed: true })).toBe(true);
+		expect(ask).not.toHaveBeenCalled();
+		expect(client.saveRequest).toHaveBeenCalledTimes(1);
+	});
+
 	it('importing a collection over an existing name asks; failures become toasts', async () => {
 		app.collections = [collection('pokemon')];
 		vi.mocked(client.readClipboard).mockResolvedValue('{"name":"pokemon","requests":[]}');
