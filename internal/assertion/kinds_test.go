@@ -269,3 +269,64 @@ func TestRuleAndResultJSONShapeIsStable(t *testing.T) {
 		t.Errorf("JSON = %s, want %s", b, want)
 	}
 }
+
+func TestParseSpec(t *testing.T) {
+	tests := []struct {
+		spec string
+		want Rule
+	}{
+		{"status_equals:200", Rule{Name: "status_equals:200", Kind: KindStatusEquals, Target: "200"}},
+		{"json_path_equals:data.id=42", Rule{Name: "json_path_equals:data.id=42", Kind: KindJSONPathEquals, Target: "data.id", Expected: "42"}},
+		{"json_path_equals:a.b=x=y", Rule{Name: "json_path_equals:a.b=x=y", Kind: KindJSONPathEquals, Target: "a.b", Expected: "x=y"}}, // split at the first '='
+		{`json_path_equals:["a\=b"]=1`, Rule{Name: `json_path_equals:["a\=b"]=1`, Kind: KindJSONPathEquals, Target: `["a=b"]`, Expected: "1"}},
+		{"json_path_equals:a=", Rule{Name: "json_path_equals:a=", Kind: KindJSONPathEquals, Target: "a", Expected: ""}},
+		{"header_exists:Content-Type", Rule{Name: "header_exists:Content-Type", Kind: KindHeaderExists, Target: "Content-Type"}},
+		{"header_equals:X-Mode=a:b", Rule{Name: "header_equals:X-Mode=a:b", Kind: KindHeaderEquals, Target: "X-Mode", Expected: "a:b"}},
+		{"response_time_below:500", Rule{Name: "response_time_below:500", Kind: KindResponseTimeBelow, Target: "500"}},
+		// Kinds without an expected value keep '=' and backslashes in TARGET.
+		{`body_contains:a=b\=c`, Rule{Name: `body_contains:a=b\=c`, Kind: KindBodyContains, Target: `a=b\=c`}},
+		{`body_matches:^id=\d+$`, Rule{Name: `body_matches:^id=\d+$`, Kind: KindBodyMatches, Target: `^id=\d+$`}},
+		{"json_path_exists:$", Rule{Name: "json_path_exists:$", Kind: KindJSONPathExists, Target: "$"}},
+	}
+	for _, tt := range tests {
+		got, err := ParseSpec(tt.spec)
+		if err != nil {
+			t.Errorf("ParseSpec(%q) error = %v", tt.spec, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("ParseSpec(%q) = %+v, want %+v", tt.spec, got, tt.want)
+		}
+	}
+
+	for _, bad := range []string{"", "status_equals", "nonsense:1", "json_path_equals:data.id", "json_path_length:arr", ":x"} {
+		if _, err := ParseSpec(bad); err == nil {
+			t.Errorf("ParseSpec(%q) should fail", bad)
+		}
+	}
+	if _, err := ParseSpec("nonsense:1"); err == nil || !strings.Contains(err.Error(), "known: status_equals") {
+		t.Errorf("unknown-kind error should list the known kinds: %v", err)
+	}
+	if _, err := ParseSpec("json_path_equals:data.id"); err == nil || !strings.Contains(err.Error(), "json_path_equals:TARGET=EXPECTED") {
+		t.Errorf("missing-expected error should show the syntax: %v", err)
+	}
+}
+
+func TestKindSyntax(t *testing.T) {
+	want := map[Kind]string{
+		KindStatusEquals:      "status_equals:TARGET",
+		KindJSONPathEquals:    "json_path_equals:TARGET=EXPECTED",
+		KindHeaderContains:    "header_contains:TARGET=EXPECTED",
+		KindResponseTimeBelow: "response_time_below:TARGET",
+	}
+	for _, k := range Kinds() {
+		if w, ok := want[k.Kind]; ok && k.Syntax() != w {
+			t.Errorf("%s syntax = %q, want %q", k.Kind, k.Syntax(), w)
+		}
+		// Every advertised syntax must parse back to its kind.
+		spec := strings.NewReplacer("TARGET", "x", "EXPECTED", "y").Replace(k.Syntax())
+		if r, err := ParseSpec(spec); err != nil || r.Kind != k.Kind {
+			t.Errorf("ParseSpec(%q) = %+v, %v", spec, r, err)
+		}
+	}
+}

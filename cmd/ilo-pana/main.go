@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"ilo-pana/cmd/ilo-pana/commands"
+	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/client"
 	"ilo-pana/internal/config"
 )
@@ -57,6 +58,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if cfg.AssertList {
+		printAssertKinds(stdout)
+		return 0
+	}
 	if cfg.ShowVersion {
 		fmt.Fprintf(stdout, "ilo-pana %s (commit %s, built %s)\n", version, commit, date)
 		return 0
@@ -76,4 +81,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return client.ExitCode(err)
 	}
 	return 0
+}
+
+// printAssertKinds lists the --assert kinds with their syntax.
+func printAssertKinds(w io.Writer) {
+	fmt.Fprintln(w, "Assertion kinds for --assert KIND:TARGET[=EXPECTED]:")
+	fmt.Fprintln(w)
+	for _, k := range assertion.Kinds() {
+		fmt.Fprintf(w, "  %s\n      %s\n", k.Syntax(), k.Description)
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Use '\\=' for a literal '=' inside TARGET of kinds that take an EXPECTED value.")
+	fmt.Fprintln(w, "JSON paths: a.b, a[0], a[-1], a[*], [\"quoted.key\"].")
 }

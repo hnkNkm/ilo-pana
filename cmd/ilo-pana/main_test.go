@@ -279,3 +279,41 @@ func TestRun_RedirectOptions(t *testing.T) {
 		t.Errorf("--max-redirs 0: exit %d", code)
 	}
 }
+
+func TestRun_AssertFlag(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"data":{"id":42}}`))
+	}))
+	defer srv.Close()
+	env := emptyEnvFile(t)
+
+	code, stdout, stderr := runCLI("-s", "-env-file", env, "--assert", "status_equals:200", "--assert", "json_path_equals:data.id=42", srv.URL)
+	if code != 0 || stdout != `{"data":{"id":42}}` || strings.Count(stderr, "[PASS]") != 2 {
+		t.Errorf("passing: exit %d, stdout %q, stderr:\n%s", code, stdout, stderr)
+	}
+
+	code, _, stderr = runCLI("-s", "-env-file", env, srv.URL, "--assert", "json_path_equals:data.id=43")
+	if code != 5 || !strings.Contains(stderr, "[FAIL] json_path_equals:data.id=43") || !strings.Contains(stderr, "1 of 1 assertions failed") {
+		t.Errorf("failing: exit %d, stderr:\n%s", code, stderr)
+	}
+
+	// Bad specs are usage errors.
+	for _, spec := range []string{"bogus:1", "json_path_equals:data.id", "status_equals"} {
+		if code, _, stderr := runCLI("-env-file", env, "--assert", spec, srv.URL); code != 2 || !strings.Contains(stderr, "invalid assertion") {
+			t.Errorf("--assert %q: exit %d, stderr %q; want usage error", spec, code, stderr)
+		}
+	}
+}
+
+func TestRun_AssertList(t *testing.T) {
+	code, stdout, _ := runCLI("--assert-list")
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	for _, want := range []string{"status_equals:TARGET", "json_path_equals:TARGET=EXPECTED", "header_exists:TARGET", "response_time_below:TARGET", "body_matches:TARGET", "JSON paths:"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("--assert-list missing %q:\n%s", want, stdout)
+		}
+	}
+}

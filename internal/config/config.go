@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/env"
 	"ilo-pana/internal/variables"
 )
@@ -85,12 +86,14 @@ type Config struct {
 	SessionHeaders bool
 	FailStatus     bool
 	Transport      TransportOptions
-	Timing         bool   // print a timing breakdown
-	Silent         bool   // suppress diagnostics on stderr (-s)
-	Include        bool   // write the status line and response headers to stdout (-i)
-	OutputFile     string // write the response body to this file instead of stdout (-o)
-	Raw            bool   // never pretty-print the body
-	ShowVersion    bool   // --version was given; no request is made
+	Assertions     []assertion.Rule // --assert checks evaluated against the response
+	AssertList     bool             // --assert-list: print the kinds and exit
+	Timing         bool             // print a timing breakdown
+	Silent         bool             // suppress diagnostics on stderr (-s)
+	Include        bool             // write the status line and response headers to stdout (-i)
+	OutputFile     string           // write the response body to this file instead of stdout (-o)
+	Raw            bool             // never pretty-print the body
+	ShowVersion    bool             // --version was given; no request is made
 }
 
 // headerList implements flag.Value to accumulate multiple -H flag values
@@ -156,6 +159,8 @@ type cliFlags struct {
 	failStatus     *bool
 	timing         *bool
 	silent         *bool
+	asserts        assertList
+	assertListFlag *bool
 	insecure       *bool
 	caCert         *string
 	clientCert     *string
@@ -240,6 +245,9 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 	if *flags.version {
 		return &Config{ShowVersion: true}, nil
 	}
+	if *flags.assertListFlag {
+		return &Config{AssertList: true}, nil
+	}
 
 	if len(positionals) < 1 {
 		return nil, errors.New("URL is required")
@@ -251,6 +259,14 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 		return nil, usageError(stderr, flags.fs, "invalid -timeout %s: must not be negative", *flags.timeout)
 	}
 
+	rules := make([]assertion.Rule, 0, len(flags.asserts))
+	for _, spec := range flags.asserts {
+		rule, err := assertion.ParseSpec(spec)
+		if err != nil {
+			return nil, usageError(stderr, flags.fs, "%s", err)
+		}
+		rules = append(rules, rule)
+	}
 	transport, err := flags.transportOptions()
 	if err != nil {
 		return nil, usageError(stderr, flags.fs, "%s", err)
@@ -363,6 +379,7 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 		FormFields:     expandedFields,
 		Timeout:        *flags.timeout,
 		Transport:      transport,
+		Assertions:     rules,
 		Verbose:        *flags.verbose,
 		Variables:      allVars,
 		SessionName:    *flags.sessionName,
@@ -375,6 +392,19 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 		OutputFile:     *flags.output,
 		Raw:            *flags.raw,
 	}, nil
+}
+
+// assertList implements flag.Value to accumulate --assert specs.
+type assertList []string
+
+func (a *assertList) String() string { return strings.Join(*a, ", ") }
+
+func (a *assertList) Set(value string) error {
+	if value == "" {
+		return errors.New("assertion cannot be empty")
+	}
+	*a = append(*a, value)
+	return nil
 }
 
 // connectTimeout is a flag.Value that accepts a Go duration ("5s") or a
@@ -492,7 +522,7 @@ func newFlags(output io.Writer) *cliFlags {
 		maxRedirs:      new(int),
 		include:        new(bool),
 		output:         new(string),
-		method:         fs.String("X", "", "HTTP method: "+strings.Join(Methods, ", ")+" (default GET, or POST when -d is given)"),
+		method:         fs.String("X", "", "HTTP method: "+strings.Join(Methods, ", ")+" (default GET, or POST when a body is given)"),
 		basicAuth:      fs.String("u", "", "Basic authentication as user:password (or just user for an empty password)"),
 		bearer:         fs.String("oauth2-bearer", "", "Send TOKEN as an Authorization: Bearer header"),
 		timeout:        fs.Duration("timeout", 30*time.Second, "Request timeout (0 = none)"),
@@ -522,6 +552,8 @@ func newFlags(output io.Writer) *cliFlags {
 	f.noFollow = fs.Bool("no-follow", false, "Do not follow redirects (same as --max-redirs 0)")
 	fs.Var(f.connectTimeout, "connect-timeout", "Limit for establishing the connection, e.g. 5s (a bare number is seconds)")
 	f.http1 = fs.Bool("http1.1", false, "Use HTTP/1.1 only, never HTTP/2")
+	fs.Var(&f.asserts, "assert", "Check the response, e.g. status_equals:200, json_path_equals:data.id=42, header_exists:Content-Type, response_time_below:500; repeatable; exit code 5 when one fails (see --assert-list)")
+	f.assertListFlag = fs.Bool("assert-list", false, "List the --assert kinds with their syntax and exit")
 	fs.BoolVar(f.silent, "s", false, "Silent: no request/response details, warnings or timing on stderr (errors are still shown)")
 	fs.BoolVar(f.silent, "silent", false, "Same as -s")
 	fs.BoolVar(f.include, "i", false, "Include the status line and response headers in stdout, before the body")
@@ -541,6 +573,12 @@ func printUsage(output io.Writer, fs *flag.FlagSet) {
 	fmt.Fprintf(output, "Options (may appear before or after the URL):\n")
 	fs.SetOutput(output)
 	fs.PrintDefaults()
+	fmt.Fprintf(output, "\nAssertions (--assert KIND:TARGET[=EXPECTED], repeatable):\n")
+	fmt.Fprintf(output, "  Everything after the first ':' belongs to the check. Kinds that compare a value\n")
+	fmt.Fprintf(output, "  (json_path_equals, header_equals, ...) split it at the first '=': TARGET before,\n")
+	fmt.Fprintf(output, "  EXPECTED after; write \\= for a literal '=' in TARGET. Other kinds take the whole\n")
+	fmt.Fprintf(output, "  text as TARGET. Results go to stderr (also with -s); a failed check exits with 5.\n")
+	fmt.Fprintf(output, "  Run --assert-list for all kinds.\n")
 	fmt.Fprintf(output, "\nOutput:\n")
 	fmt.Fprintf(output, "  stdout carries only the response body (pretty-printed JSON only on a terminal,\n")
 	fmt.Fprintf(output, "  or with -i the status line and headers first). The request, response status and\n")
@@ -580,6 +618,9 @@ func printUsage(output io.Writer, fs *flag.FlagSet) {
 	fmt.Fprintf(output, "  ilo-pana -timeout 10s https://slow-api.example.com/endpoint\n\n")
 	fmt.Fprintf(output, "  # Fail on HTTP error status\n")
 	fmt.Fprintf(output, "  ilo-pana --fail https://api.example.com/endpoint\n\n")
+	fmt.Fprintf(output, "  # Check the response in CI (exit code 5 when a check fails)\n")
+	fmt.Fprintf(output, "  ilo-pana -s --assert status_equals:200 --assert 'json_path_equals:data.id=42' \\\n")
+	fmt.Fprintf(output, "    --assert response_time_below:500 https://api.example.com/items/42\n\n")
 	fmt.Fprintf(output, "  # Pipe the body into jq, keep the diagnostics out of the way\n")
 	fmt.Fprintf(output, "  ilo-pana -s https://api.example.com/users | jq '.[0].name'\n\n")
 	fmt.Fprintf(output, "  # Save the body to a file, with response headers on stdout\n")

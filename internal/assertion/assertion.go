@@ -57,6 +57,74 @@ type KindInfo struct {
 	Description  string `json:"description"`
 }
 
+// Syntax returns the command-line form of the kind, e.g.
+// "json_path_equals:TARGET=EXPECTED" (see ParseSpec).
+func (k KindInfo) Syntax() string {
+	spec := string(k.Kind)
+	if k.UsesTarget {
+		spec += ":TARGET"
+	}
+	if k.UsesExpected {
+		spec += "=EXPECTED"
+	}
+	return spec
+}
+
+// ParseSpec parses the command-line form of a rule, KIND:TARGET[=EXPECTED]:
+//
+//   - KIND is one of Kinds(). Everything after the first ':' belongs to the
+//     rule.
+//   - For kinds that use an expected value (json_path_equals, header_equals,
+//     ...), the text is split at the first '=' that is not escaped; TARGET
+//     is before it, EXPECTED after it (it may contain further '='). Write
+//     "\=" for a literal '=' inside TARGET. The '=' is required, an empty
+//     EXPECTED is written "TARGET=".
+//   - For all other kinds the whole text is TARGET, '=' and '\' included
+//     (body_contains:a=b searches for "a=b").
+func ParseSpec(spec string) (Rule, error) {
+	kindName, rest, ok := strings.Cut(spec, ":")
+	if !ok {
+		return Rule{}, fmt.Errorf("invalid assertion %q: expected KIND:TARGET[=EXPECTED]", spec)
+	}
+	var info *KindInfo
+	for _, k := range Kinds() {
+		if string(k.Kind) == kindName {
+			k := k
+			info = &k
+			break
+		}
+	}
+	if info == nil {
+		names := make([]string, 0, len(Kinds()))
+		for _, k := range Kinds() {
+			names = append(names, string(k.Kind))
+		}
+		return Rule{}, fmt.Errorf("invalid assertion %q: unknown kind %q (known: %s)", spec, kindName, strings.Join(names, ", "))
+	}
+
+	rule := Rule{Name: spec, Kind: info.Kind}
+	if !info.UsesExpected {
+		rule.Target = rest
+		return rule, nil
+	}
+
+	var target strings.Builder
+	for i := 0; i < len(rest); i++ {
+		switch {
+		case rest[i] == '\\' && i+1 < len(rest) && rest[i+1] == '=':
+			target.WriteByte('=')
+			i++
+		case rest[i] == '=':
+			rule.Target = target.String()
+			rule.Expected = rest[i+1:]
+			return rule, nil
+		default:
+			target.WriteByte(rest[i])
+		}
+	}
+	return Rule{}, fmt.Errorf("invalid assertion %q: %s needs an expected value, write %s", spec, info.Kind, info.Syntax())
+}
+
 // Kinds lists every supported assertion kind in display order.
 func Kinds() []KindInfo {
 	return []KindInfo{

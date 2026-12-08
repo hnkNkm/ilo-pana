@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 
+	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/config"
 	"ilo-pana/internal/request"
 	"ilo-pana/internal/response"
@@ -187,12 +188,62 @@ func (c *Client) ExecuteContext(ctx context.Context) error {
 		return fmt.Errorf("failed to write response body: %w", err)
 	}
 
+	// Failed assertions take precedence over --fail: they are the more
+	// specific verdict the caller asked for.
+	if err := c.checkAssertions(stderr, result); err != nil {
+		return err
+	}
+
 	// Fail on HTTP error status codes when --fail is set
 	if c.config.FailStatus && result.StatusCode >= 400 {
 		return &ExitError{Code: ExitHTTPStatus, Err: fmt.Errorf("request failed with HTTP status %d", result.StatusCode)}
 	}
 
 	return nil
+}
+
+// checkAssertions evaluates the --assert rules against the result and
+// reports one line per rule on w. It returns an ExitAssertion error when any
+// rule failed. The lines are not silenced by -s: they are the verdict the
+// caller asked for.
+func (c *Client) checkAssertions(w io.Writer, result *Result) error {
+	if len(c.config.Assertions) == 0 {
+		return nil
+	}
+	results := assertion.Evaluate(assertionData(result), c.config.Assertions)
+	failed := 0
+	for _, r := range results {
+		verdict := "PASS"
+		if !r.Passed {
+			verdict = "FAIL"
+			failed++
+		}
+		fmt.Fprintf(w, "[%s] %s: %s\n", verdict, r.Rule.Name, r.Message)
+	}
+	if failed > 0 {
+		return &ExitError{Code: ExitAssertion, Err: fmt.Errorf("%d of %d assertions failed", failed, len(results))}
+	}
+	return nil
+}
+
+// assertionData presents a result to the assertion package: raw body and
+// unmasked header values (repeated headers joined with ", ").
+func assertionData(r *Result) *response.ResponseData {
+	headers := make(map[string]string, len(r.Headers))
+	for _, h := range r.Headers {
+		if existing, ok := headers[h.Name]; ok {
+			headers[h.Name] = existing + ", " + h.Value
+		} else {
+			headers[h.Name] = h.Value
+		}
+	}
+	return &response.ResponseData{
+		StatusCode: r.StatusCode,
+		Status:     r.Status,
+		Headers:    headers,
+		Body:       string(r.Body),
+		ElapsedMs:  r.Elapsed.Milliseconds(),
+	}
 }
 
 // ExecuteForGUI performs the HTTP request and returns structured response data for GUI
