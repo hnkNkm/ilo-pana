@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyError, displayBody, EMPTY_BODY_PLACEHOLDER, NO_RESULT, responseResult } from './response-state';
+import { applyError, displayBody, downloadInfo, mediaType, EMPTY_BODY_PLACEHOLDER, NO_RESULT, responseResult } from './response-state';
 
 const data = { statusCode: 204, elapsedMs: 12, body: '', headers: { 'Content-Type': 'text/plain', 'X-A': '1' } };
 
@@ -34,5 +34,30 @@ describe('displayBody', () => {
 		expect(displayBody('')).toBe(EMPTY_BODY_PLACEHOLDER);
 		expect(displayBody('{}')).toBe('{}');
 		expect(displayBody(EMPTY_BODY_PLACEHOLDER)).toBe(EMPTY_BODY_PLACEHOLDER);
+	});
+});
+
+describe('mediaType', () => {
+	it('reads Content-Type case-insensitively and drops parameters', () => {
+		expect(mediaType({ 'content-type': 'Application/JSON; charset=utf-8' })).toBe('application/json');
+		expect(mediaType({ 'Content-Type': 'text/html' })).toBe('text/html');
+		expect(mediaType({ 'X-Other': '1' })).toBe('');
+		expect(mediaType(undefined)).toBe('');
+	});
+
+	it('is part of the response result', () => {
+		const r = responseResult({ ...data, headers: { 'Content-Type': 'text/plain; charset=x' } }, []);
+		expect(r.kind === 'response' && r.contentType).toBe('text/plain');
+	});
+});
+
+describe('downloadInfo', () => {
+	it('picks an extension from the media type, defaulting to text', () => {
+		expect(downloadInfo('application/json').extension).toBe('json');
+		expect(downloadInfo('application/problem+json').extension).toBe('json');
+		expect(downloadInfo('text/html').extension).toBe('html');
+		expect(downloadInfo('application/atom+xml')).toEqual({ extension: 'xml', mime: 'application/xml' });
+		expect(downloadInfo('')).toEqual({ extension: 'txt', mime: 'text/plain' });
+		expect(downloadInfo('application/octet-stream').extension).toBe('txt');
 	});
 });

@@ -23,11 +23,36 @@ export type LastResult =
 			body: string;
 			/** One "Name: value" line per header. */
 			headers: string;
+			/** Media type from the Content-Type header, without parameters ('' when absent). */
+			contentType: string;
 			assertionResults: AssertionResult[];
 	  }
 	| { kind: 'error'; message: string };
 
 export const NO_RESULT: LastResult = { kind: 'none' };
+
+/** The media type of the Content-Type header (case-insensitive name, parameters dropped). */
+export function mediaType(headers: Record<string, string> | undefined): string {
+	for (const [name, value] of Object.entries(headers ?? {})) {
+		if (name.toLowerCase() === 'content-type') return value.split(';')[0].trim().toLowerCase();
+	}
+	return '';
+}
+
+export interface DownloadInfo {
+	extension: string;
+	mime: string;
+}
+
+/** File type for saving a response body, from its media type. */
+export function downloadInfo(contentType: string): DownloadInfo {
+	if (contentType === 'application/json' || contentType.endsWith('+json')) return { extension: 'json', mime: 'application/json' };
+	if (contentType === 'text/html') return { extension: 'html', mime: 'text/html' };
+	if (contentType === 'application/xml' || contentType === 'text/xml' || contentType.endsWith('+xml')) {
+		return { extension: 'xml', mime: 'application/xml' };
+	}
+	return { extension: 'txt', mime: 'text/plain' };
+}
 
 export function responseResult(data: ResponseLike, assertionResults: AssertionResult[]): LastResult {
 	return {
@@ -38,6 +63,7 @@ export function responseResult(data: ResponseLike, assertionResults: AssertionRe
 		headers: Object.entries(data.headers ?? {})
 			.map(([k, v]) => `${k}: ${v}`)
 			.join('\n'),
+		contentType: mediaType(data.headers),
 		assertionResults,
 	};
 }

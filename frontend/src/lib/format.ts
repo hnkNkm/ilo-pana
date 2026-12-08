@@ -18,11 +18,11 @@ export function formatJson(json: string): string {
 		const formatted = JSON.stringify(parsed, null, 2);
 		const escaped = escapeHtml(formatted);
 		return escaped
-			.replace(/"([^"]+)":/g, '<span class="text-sky-400">"$1"</span>:')
-			.replace(/:\s*"([^"]*)"/g, ': <span class="text-green-400">"$1"</span>')
-			.replace(/:\s*(-?\d+\.?\d*)/g, ': <span class="text-yellow-400">$1</span>')
-			.replace(/:\s*(true|false)/g, ': <span class="text-purple-400">$1</span>')
-			.replace(/:\s*(null)/g, ': <span class="text-red-400">$1</span>');
+			.replace(/"([^"]+)":/g, '<span class="text-info">"$1"</span>:')
+			.replace(/:\s*"([^"]*)"/g, ': <span class="text-success">"$1"</span>')
+			.replace(/:\s*(-?\d+\.?\d*)/g, ': <span class="text-warning">$1</span>')
+			.replace(/:\s*(true|false)/g, ': <span class="text-violet">$1</span>')
+			.replace(/:\s*(null)/g, ': <span class="text-destructive">$1</span>');
 	} catch {
 		return escapeHtml(json);
 	}
@@ -55,13 +55,13 @@ export function utf8ByteLength(s: string): number {
 	return bytes;
 }
 
-/** Tailwind badge classes for an HTTP status code. */
+/** Tailwind classes for an HTTP status pill (semantic tokens: AA contrast in both themes). */
 export function getStatusColor(status: number): string {
-	if (status >= 200 && status < 300) return 'bg-gradient-to-r from-green-500 to-green-600 text-white font-bold';
-	if (status >= 300 && status < 400) return 'bg-gradient-to-r from-yellow-500 to-yellow-600 text-white font-bold';
-	if (status >= 400 && status < 500) return 'bg-gradient-to-r from-orange-500 to-orange-600 text-white font-bold';
-	if (status >= 500) return 'bg-gradient-to-r from-red-500 to-red-600 text-white font-bold';
-	return 'bg-gradient-to-r from-gray-500 to-gray-600 text-white font-bold';
+	if (status >= 200 && status < 300) return 'bg-success text-success-foreground font-semibold';
+	if (status >= 300 && status < 400) return 'bg-info text-info-foreground font-semibold';
+	if (status >= 400 && status < 500) return 'bg-warning text-warning-foreground font-semibold';
+	if (status >= 500) return 'bg-destructive text-destructive-foreground font-semibold';
+	return 'bg-muted text-muted-foreground font-semibold';
 }
 
 /** Normalizes unknown error shapes (Wails rejection, Error, string) to text. */
@@ -85,14 +85,16 @@ export function btoaUtf8(s: string): string {
 export function methodColorClass(method: string): string {
 	switch (method) {
 		case 'GET':
-			return 'text-green-600';
+			return 'text-method-get';
 		case 'POST':
-			return 'text-blue-600';
+			return 'text-method-post';
 		case 'PUT':
-			return 'text-yellow-600';
+			return 'text-method-put';
+		case 'PATCH':
+			return 'text-method-patch';
 		case 'DELETE':
-			return 'text-red-600';
+			return 'text-method-delete';
 		default:
-			return 'text-purple-600';
+			return 'text-muted-foreground';
 	}
 }
