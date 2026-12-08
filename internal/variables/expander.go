@@ -163,18 +163,22 @@ func isValidVariableName(name string) bool {
 	}
 
 	// Must start with letter or underscore
-	first := name[0]
-	if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_') {
+	if !isLetterOrUnderscore(name[0]) {
 		return false
 	}
 
 	// Rest must be letters, numbers, or underscores
 	for i := 1; i < len(name); i++ {
-		ch := name[i]
-		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_') {
+		if !isLetterOrUnderscore(name[i]) && !isDigit(name[i]) {
 			return false
 		}
 	}
 
 	return true
 }
+
+func isLetterOrUnderscore(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }

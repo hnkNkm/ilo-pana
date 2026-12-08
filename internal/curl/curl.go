@@ -682,12 +682,12 @@ func tokenize(s string) ([]string, error) {
 			}
 			if c == '\\' && i+1 < len(s) {
 				next := s[i+1]
-				switch {
-				case next == '"' || next == '\\' || next == '$' || next == '`':
+				switch next {
+				case '"', '\\', '$', '`':
 					cur.WriteByte(next)
 					i++
 					continue
-				case next == '\n':
+				case '\n':
 					i++
 					continue
 				}
