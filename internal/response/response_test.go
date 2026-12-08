@@ -47,6 +47,20 @@ func TestMaskSensitiveValue(t *testing.T) {
 			want:    "***MASKED***",
 		},
 		{
+			name:    "set_cookie_masked",
+			key:     "Set-Cookie",
+			value:   "session=abcdef123456; Path=/; HttpOnly",
+			verbose: false,
+			want:    "sessio***MASKED***",
+		},
+		{
+			name:    "suffix_pattern_token_masked",
+			key:     "X-Refresh-Token",
+			value:   "refresh-token-value-123",
+			verbose: false,
+			want:    "refres***MASKED***",
+		},
+		{
 			name:    "non_sensitive_header",
 			key:     "Content-Type",
 			value:   "application/json",

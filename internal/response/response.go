@@ -8,18 +8,9 @@ import (
 	"net/http"
 	"strings"
 	"time"
-)
 
-// SensitiveHeaders contains header names that should be masked in output
-var SensitiveHeaders = map[string]bool{
-	"authorization":       true,
-	"x-api-key":           true,
-	"x-auth-token":        true,
-	"cookie":              true,
-	"x-access-token":      true,
-	"x-secret-key":        true,
-	"proxy-authorization": true,
-}
+	"ilo-pana/internal/sensitive"
+)
 
 // ResponseData is a structured response for GUI consumption
 type ResponseData struct {
@@ -166,8 +157,7 @@ func (h *Handler) maskSensitiveValue(key, value string) string {
 		return value
 	}
 
-	lowerKey := strings.ToLower(key)
-	if SensitiveHeaders[lowerKey] {
+	if sensitive.IsSensitiveHeader(key) {
 		if len(value) > 10 {
 			return value[:6] + "***MASKED***"
 		}

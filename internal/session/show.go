@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"ilo-pana/internal/sensitive"
 )
 
 // ShowSession displays session information. Keys are printed in sorted order
@@ -44,7 +46,7 @@ func ShowSession(w io.Writer, session *Session, verbose bool) {
 		fmt.Fprintf(w, "\nHeaders (%d):\n", len(session.Headers))
 		for _, key := range sortedKeys(session.Headers) {
 			value := session.Headers[key]
-			if verbose || !isSensitiveHeader(key) {
+			if verbose || !sensitive.IsSensitiveHeader(key) {
 				fmt.Fprintf(w, "  %s: %s\n", key, value)
 			} else {
 				fmt.Fprintf(w, "  %s: %s\n", key, maskValue(value))
@@ -115,25 +117,6 @@ func maskValue(value string) string {
 		return "****"
 	}
 	return value[:4] + "****"
-}
-
-// isSensitiveHeader checks if a header contains sensitive data
-func isSensitiveHeader(key string) bool {
-	lower := strings.ToLower(key)
-	sensitiveHeaders := []string{
-		"authorization",
-		"x-api-key",
-		"x-auth-token",
-		"x-access-token",
-		"x-secret-key",
-	}
-
-	for _, sensitive := range sensitiveHeaders {
-		if strings.Contains(lower, sensitive) {
-			return true
-		}
-	}
-	return false
 }
 
 // isSensitiveVariable checks if a variable contains sensitive data
