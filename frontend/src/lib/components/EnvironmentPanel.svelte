@@ -120,7 +120,7 @@
 		<!-- List -->
 		{#if app.environments.length > 0}
 			<ul class="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
-				{#each app.environments as name}
+				{#each app.environments as name (name)}
 					<li class="flex items-center gap-2 px-3 py-2">
 						<span class="font-mono text-sm text-slate-700 dark:text-slate-200 flex-1">
 							{name}

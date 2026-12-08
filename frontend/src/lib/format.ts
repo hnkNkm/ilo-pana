@@ -76,7 +76,9 @@ export function extractErrorMessage(err: unknown): string {
 
 /** Base64-encodes a UTF-8 string (for Basic auth). */
 export function btoaUtf8(s: string): string {
-	return btoa(unescape(encodeURIComponent(s)));
+	let binary = '';
+	for (const byte of new TextEncoder().encode(s)) binary += String.fromCharCode(byte);
+	return btoa(binary);
 }
 
 /** Tailwind text color class for an HTTP method (used across panels). */

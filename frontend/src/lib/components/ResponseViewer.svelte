@@ -5,7 +5,8 @@
 	import { Alert, AlertDescription } from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Copy, Download } from '@lucide/svelte/icons';
+	import Copy from '@lucide/svelte/icons/copy';
+	import Download from '@lucide/svelte/icons/download';
 	import JsonTree from '$lib/components/JsonTree.svelte';
 	import { formatBytes, formatJson, getStatusColor, utf8ByteLength } from '$lib/format';
 	import { displayBody, type LastResult } from '$lib/response-state';
@@ -181,7 +182,7 @@
 								</span>
 							</div>
 							<ul class="p-3 space-y-2">
-								{#each assertionResults as r}
+								{#each assertionResults as r, i (`${i}:${r.rule.kind}`)}
 									<li
 										class="flex items-start gap-2 rounded-md border px-3 py-2 text-sm font-mono
 											{r.passed

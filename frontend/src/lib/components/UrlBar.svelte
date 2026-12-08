@@ -2,7 +2,8 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Select, SelectContent, SelectItem, SelectTrigger } from '$lib/components/ui/select';
-	import { Send, Copy } from '@lucide/svelte/icons';
+	import Send from '@lucide/svelte/icons/send';
+	import Copy from '@lucide/svelte/icons/copy';
 	import { methodColorClass } from '$lib/format';
 	import { request } from '$lib/state/request.svelte';
 	import { app } from '$lib/state/app.svelte';
@@ -18,7 +19,7 @@
 			</span>
 		</SelectTrigger>
 		<SelectContent>
-			{#each httpMethods as m}
+			{#each httpMethods as m (m)}
 				<SelectItem value={m} class="font-medium">
 					<span class={methodColorClass(m)}>
 						{m}
@@ -37,7 +38,7 @@
 		class="flex-1 border-2 hover:border-blue-300 focus:border-blue-500 transition-colors font-mono"
 	/>
 	<datalist id="url-history">
-		{#each app.historyUrls as u}
+		{#each app.historyUrls as u (u)}
 			<option value={u}></option>
 		{/each}
 	</datalist>

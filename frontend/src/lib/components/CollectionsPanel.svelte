@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Trash2 } from '@lucide/svelte/icons';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { methodColorClass } from '$lib/format';
 	import { app } from '$lib/state/app.svelte';
 </script>
@@ -16,7 +16,7 @@
 		</CardTitle>
 	</CardHeader>
 	<CardContent class="pt-4 space-y-3">
-		{#each app.collections as c}
+		{#each app.collections as c (c.name)}
 			<div class="rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
 				<div class="flex items-center justify-between px-3 py-2 bg-slate-100 dark:bg-slate-800/60">
 					<span class="text-sm font-semibold text-slate-700 dark:text-slate-200">{c.name}</span>
@@ -30,7 +30,7 @@
 					</div>
 				</div>
 				<ul class="divide-y divide-slate-100 dark:divide-slate-800">
-					{#each c.requests as req}
+					{#each c.requests as req (req.name)}
 						<li class="flex items-center gap-2 px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800/50">
 							<button
 								class="flex-1 flex items-center gap-2 text-left font-mono text-sm text-slate-700 dark:text-slate-300"

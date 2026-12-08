@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Clock } from '@lucide/svelte/icons';
+	import Clock from '@lucide/svelte/icons/clock';
 	import { getStatusColor, methodColorClass } from '$lib/format';
 	import { app } from '$lib/state/app.svelte';
 </script>
@@ -20,7 +20,7 @@
 	</CardHeader>
 	<CardContent class="pt-4">
 		<ul class="divide-y divide-slate-200 dark:divide-slate-800">
-			{#each app.history as entry}
+			{#each app.history as entry (`${entry.method} ${entry.url}`)}
 				<li>
 					<button
 						class="w-full flex items-center gap-3 px-2 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 rounded transition-colors"

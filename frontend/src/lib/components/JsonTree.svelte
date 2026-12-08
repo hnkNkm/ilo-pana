@@ -1,5 +1,8 @@
 <script lang="ts">
-	import { ChevronDown, ChevronRight, Search, X } from '@lucide/svelte/icons';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import Search from '@lucide/svelte/icons/search';
+	import X from '@lucide/svelte/icons/x';
 	import { flattenJson, formatValue, searchEntries, visibleEntries, type TreeEntry } from '$lib/json-tree';
 
 	let { value }: { value: unknown } = $props();

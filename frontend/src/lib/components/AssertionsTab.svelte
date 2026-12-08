@@ -2,7 +2,8 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Select, SelectContent, SelectItem, SelectTrigger } from '$lib/components/ui/select';
-	import { Plus, Trash2 } from '@lucide/svelte/icons';
+	import Plus from '@lucide/svelte/icons/plus';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { request } from '$lib/state/request.svelte';
 
 	const kindLabels: Record<string, string> = {
@@ -40,7 +41,7 @@
 					<span>{kindLabels[rule.kind] ?? rule.kind}</span>
 				</SelectTrigger>
 				<SelectContent>
-					{#each Object.entries(kindLabels) as [kind, label]}
+					{#each Object.entries(kindLabels) as [kind, label] (kind)}
 						<SelectItem value={kind}>{label}</SelectItem>
 					{/each}
 				</SelectContent>

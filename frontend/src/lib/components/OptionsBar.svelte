@@ -46,7 +46,7 @@
 			</SelectTrigger>
 			<SelectContent>
 				<SelectItem value="">No Environment</SelectItem>
-				{#each app.environments as name}
+				{#each app.environments as name (name)}
 					<SelectItem value={name} class="font-mono">{name}</SelectItem>
 				{/each}
 			</SelectContent>
