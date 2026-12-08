@@ -8,7 +8,7 @@
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Plus, Trash2, Send, Copy, X } from '@lucide/svelte/icons';
-	import { buildUrlFromParams, parseQueryParams as parseQueryString } from '$lib/url-utils';
+	import { buildUrlFromParams, mergeParamsFromUrl, parseQueryParams as parseQueryString } from '$lib/url-utils';
 	import { extractErrorMessage, methodColorClass } from '$lib/format';
 	import {
 		DRAFT_VERSION,
@@ -229,7 +229,7 @@
 	export function applyDraft(draft: RequestDraft) {
 		selectedMethod = draft.method;
 		url = draft.url;
-		parseQueryParams();
+		resetQueryParams();
 		requestBody = draft.body;
 		bodyFormat = draft.bodyFormat;
 		formFields = ensureRowIds(
@@ -344,12 +344,18 @@
 	}
 
 	// ---- Query parameters ---------------------------------------------------
-	function parseQueryParams() {
+	/** Replaces all parameter rows with those parsed from the current URL (used when a draft is restored). */
+	function resetQueryParams() {
 		queryParams = ensureRowIds(parseQueryString(url));
 	}
 
+	/** The URL was edited by hand: refresh enabled rows but keep disabled ones. */
+	function syncQueryParamsFromUrl() {
+		queryParams = ensureRowIds(mergeParamsFromUrl(url, queryParams));
+	}
+
 	function rebuildUrlFromParams() {
-		url = buildUrlFromParams(url.split('?')[0], queryParams);
+		url = buildUrlFromParams(url, queryParams);
 	}
 
 	function addQueryParam() {
@@ -524,7 +530,7 @@
 				type="url"
 				placeholder="Enter request URL (e.g., https://pokeapi.co/api/v2/pokemon/pikachu)"
 				bind:value={url}
-				oninput={parseQueryParams}
+				oninput={syncQueryParamsFromUrl}
 				list="url-history"
 				class="flex-1 border-2 hover:border-blue-300 focus:border-blue-500 transition-colors font-mono"
 			/>
