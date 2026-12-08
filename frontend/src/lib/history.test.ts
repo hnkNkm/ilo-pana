@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addHistoryEntry, clearHistory, HISTORY_KEY, loadHistory, saveHistory, type HistoryEntry } from './history';
-import { emptyDraft, type RequestDraft } from './request-draft';
+import { DRAFT_VERSION, emptyDraft, type RequestDraft } from './request-draft';
 
 function createStorage(initial: Record<string, string> = {}): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
 	const map = new Map(Object.entries(initial));
@@ -35,7 +35,7 @@ describe('loadHistory', () => {
 	it('loads v1 entries with their timestamps', () => {
 		const stored = [{ ...draft({ method: 'POST' }), timestamp: 1234 }];
 		const loaded = loadHistory(createStorage({ [HISTORY_KEY]: JSON.stringify(stored) }));
-		expect(loaded).toEqual([{ ...stored[0], version: 1 }]);
+		expect(loaded).toEqual([{ ...stored[0], version: DRAFT_VERSION }]);
 		expect(loaded[0].timestamp).toBe(1234);
 	});
 

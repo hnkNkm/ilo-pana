@@ -11,7 +11,11 @@
 //     as-is because saving them is intentional; auth and file contents are
 //     still excluded.
 
-export const DRAFT_VERSION = 1;
+// Version 2 added `auth`. Older entries (v1, or unversioned) load with
+// auth = none; deserializeDraft always returns the current version.
+// `sessionNew` is deliberately not part of a draft: "new session" resets the
+// stored session, so it must never be replayed from history or collections.
+export const DRAFT_VERSION = 2;
 
 export type DraftBodyFormat = 'raw' | 'form-data' | 'urlencoded';
 
@@ -42,6 +46,13 @@ export interface DraftAssertion {
 	expected: string;
 }
 
+export type DraftAuthType = 'none' | 'basic' | 'bearer';
+
+export interface DraftAuth {
+	type: DraftAuthType;
+	username: string;
+}
+
 export interface RequestDraft {
 	version: typeof DRAFT_VERSION;
 	method: string;
@@ -53,7 +64,8 @@ export interface RequestDraft {
 	variables: DraftVariable[];
 	timeoutSec: number;
 	sessionName: string;
-	sessionNew: boolean;
+	/** Auth type and username only; passwords and tokens are never persisted. */
+	auth: DraftAuth;
 	environment: string;
 	assertions: DraftAssertion[];
 }
@@ -86,7 +98,7 @@ export function emptyDraft(): RequestDraft {
 		variables: [],
 		timeoutSec: 30,
 		sessionName: '',
-		sessionNew: false,
+		auth: { type: 'none', username: '' },
 		environment: '',
 		assertions: [],
 	};
@@ -120,7 +132,12 @@ export function deserializeDraft(raw: string): RequestDraft | null {
 	}
 	if (typeof src.timeoutSec === 'number') draft.timeoutSec = src.timeoutSec;
 	if (typeof src.sessionName === 'string') draft.sessionName = src.sessionName;
-	if (typeof src.sessionNew === 'boolean') draft.sessionNew = src.sessionNew;
+	if (typeof src.auth === 'object' && src.auth !== null) {
+		const auth = src.auth as Record<string, unknown>;
+		if (auth.type === 'basic' || auth.type === 'bearer') {
+			draft.auth = { type: auth.type, username: auth.type === 'basic' && typeof auth.username === 'string' ? auth.username : '' };
+		}
+	}
 	if (typeof src.environment === 'string') draft.environment = src.environment;
 	if (Array.isArray(src.headers)) {
 		draft.headers = (src.headers as unknown[])
@@ -212,4 +229,13 @@ export function toSavedRequest(name: string, draft: RequestDraft): SavedRequestL
 		body: draft.body,
 		variables,
 	};
+}
+
+/**
+ * True when the auth type needs a secret that is not entered. Secrets are
+ * never persisted, so this is how the editor tells that a restored draft
+ * requires the password/token to be typed again.
+ */
+export function authSecretMissing(type: DraftAuthType, password: string, token: string): boolean {
+	return (type === 'basic' && !password) || (type === 'bearer' && !token);
 }

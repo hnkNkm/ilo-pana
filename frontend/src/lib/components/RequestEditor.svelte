@@ -10,7 +10,14 @@
 	import { Plus, Trash2, Send, Copy, X } from '@lucide/svelte/icons';
 	import { buildUrlFromParams, parseQueryParams as parseQueryString } from '$lib/url-utils';
 	import { extractErrorMessage, methodColorClass } from '$lib/format';
-	import { DRAFT_VERSION, fromSavedRequest, toSavedRequest, type RequestDraft } from '$lib/request-draft';
+	import {
+		DRAFT_VERSION,
+		authSecretMissing,
+		fromSavedRequest,
+		toSavedRequest,
+		type DraftAuthType,
+		type RequestDraft,
+	} from '$lib/request-draft';
 	import {
 		evaluateAssertions,
 		generateCurl,
@@ -135,10 +142,15 @@
 	let timeoutSec = $state(30);
 	let sessionName = $state('');
 	let sessionNew = $state(false);
-	let authType = $state('none');
+	let authType = $state<DraftAuthType>('none');
 	let authUsername = $state('');
 	let authPassword = $state('');
 	let authToken = $state('');
+	// Set when a restored draft asked for this auth type (its secret is not stored).
+	let authRestoredType = $state<DraftAuthType | null>(null);
+	const authNeedsReentry = $derived(
+		authRestoredType !== null && authType === authRestoredType && authSecretMissing(authType, authPassword, authToken)
+	);
 
 	// Assertions (response validation rules)
 	type AssertionRuleRow = { id: string; name: string; kind: string; target?: string; expected?: string };
@@ -203,7 +215,7 @@
 			variables: variables.filter((v) => v.key?.trim()).map((v) => ({ key: v.key, value: v.value })),
 			timeoutSec,
 			sessionName,
-			sessionNew,
+			auth: { type: authType, username: authType === 'basic' ? authUsername : '' },
 			environment: environmentName,
 			assertions: assertionRules.map((r) => ({
 				name: r.name,
@@ -238,7 +250,15 @@
 		variables = ensureRowIds(draft.variables.map((v) => ({ key: v.key, value: v.value })));
 		timeoutSec = draft.timeoutSec;
 		sessionName = draft.sessionName;
-		sessionNew = draft.sessionNew;
+		// Credentials belong to the request they were typed for: never carry
+		// them over. Secrets are not persisted, so they must be re-entered.
+		authType = draft.auth.type;
+		authUsername = draft.auth.username;
+		authPassword = '';
+		authToken = '';
+		authRestoredType = draft.auth.type === 'none' ? null : draft.auth.type;
+		// "New session" resets the stored session; it is never replayed.
+		sessionNew = false;
 		onenvironmentchange?.(draft.environment);
 		assertionRules = draft.assertions.map((a) => ({ ...newAssertionRule({ kind: a.kind, target: a.target, expected: a.expected }), id: newRowId() }));
 		assertionError = '';
@@ -301,6 +321,8 @@
 		} catch (err) {
 			onerror?.(extractErrorMessage(err));
 		} finally {
+			// "New session" resets the stored session, so it applies to one send only.
+			sessionNew = false;
 			onrequeststate?.(false);
 		}
 	}
@@ -662,7 +684,12 @@
 		<TabsList class="grid w-full grid-cols-6">
 			<TabsTrigger value="params">Params</TabsTrigger>
 			<TabsTrigger value="headers">Headers</TabsTrigger>
-			<TabsTrigger value="auth">Auth</TabsTrigger>
+			<TabsTrigger value="auth">
+				Auth
+				{#if authNeedsReentry}
+					<span class="ml-1 text-amber-500" title="Re-enter the secret" aria-label="Secret must be re-entered">●</span>
+				{/if}
+			</TabsTrigger>
 			<TabsTrigger value="variables">Variables</TabsTrigger>
 			<TabsTrigger value="assertions">Assertions</TabsTrigger>
 			<TabsTrigger value="body" disabled={selectedMethod === 'GET' || selectedMethod === 'HEAD'}>Body</TabsTrigger>
@@ -771,6 +798,11 @@
 						<Input type="password" placeholder="Password" bind:value={authPassword} class="font-mono" />
 					{:else if authType === 'bearer'}
 						<Input type="password" placeholder="Token" bind:value={authToken} class="font-mono" />
+					{/if}
+					{#if authNeedsReentry}
+						<p class="text-xs text-amber-600 dark:text-amber-400">
+							{authType === 'basic' ? 'Password' : 'Token'} is not stored with saved or restored requests. Re-enter it to authenticate.
+						</p>
 					{/if}
 					{#if authType !== 'none'}
 						<div class="rounded-md bg-slate-100 dark:bg-slate-800 px-3 py-2 font-mono text-xs text-slate-600 dark:text-slate-300 break-all">

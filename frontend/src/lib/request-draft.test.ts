@@ -4,6 +4,7 @@ import {
 	deserializeDraft,
 	emptyDraft,
 	fromSavedRequest,
+	authSecretMissing,
 	maskSensitiveHeaders,
 	serializeDraft,
 	toSavedRequest,
@@ -28,7 +29,7 @@ function fullDraft(): RequestDraft {
 		variables: [{ key: 'TOKEN', value: 'secret' }],
 		timeoutSec: 15,
 		sessionName: 'dev',
-		sessionNew: true,
+		auth: { type: 'basic', username: 'alice' },
 		environment: 'staging',
 		assertions: [{ name: '', kind: 'status_equals', target: '200', expected: '' }],
 	};
@@ -58,6 +59,20 @@ describe('request-draft round-trip', () => {
 		expect(restored!.bodyFormat).toBe('raw');
 		expect(restored!.formFields).toEqual([]);
 		expect(restored!.timeoutSec).toBe(30);
+		expect(restored!.auth).toEqual({ type: 'none', username: '' });
+		expect(restored!.version).toBe(DRAFT_VERSION);
+	});
+
+	it('loads v1 drafts (no auth) as auth = none and never restores sessionNew', () => {
+		const v1 = JSON.stringify({ version: 1, method: 'GET', url: 'https://a.example', sessionNew: true });
+		const restored = deserializeDraft(v1)!;
+		expect(restored.auth).toEqual({ type: 'none', username: '' });
+		expect(restored).not.toHaveProperty('sessionNew');
+	});
+
+	it('ignores unknown auth types and drops username for bearer', () => {
+		expect(deserializeDraft(JSON.stringify({ auth: { type: 'digest', username: 'x' } }))!.auth).toEqual({ type: 'none', username: '' });
+		expect(deserializeDraft(JSON.stringify({ auth: { type: 'bearer', username: 'x' } }))!.auth).toEqual({ type: 'bearer', username: '' });
 	});
 
 	it('returns null for invalid input', () => {
@@ -75,6 +90,16 @@ describe('request-draft round-trip', () => {
 });
 
 describe('secrets policy', () => {
+	it('a serialized draft contains no password or token', () => {
+		const json = serializeDraft({ ...fullDraft(), auth: { type: 'bearer', username: '' } });
+		expect(Object.keys(JSON.parse(json).auth).sort()).toEqual(['type', 'username']);
+		expect(authSecretMissing('basic', '', '')).toBe(true);
+		expect(authSecretMissing('basic', 'pw', '')).toBe(false);
+		expect(authSecretMissing('bearer', '', '')).toBe(true);
+		expect(authSecretMissing('bearer', '', 'tok')).toBe(false);
+		expect(authSecretMissing('none', '', '')).toBe(false);
+	});
+
 	it('maskSensitiveHeaders blanks Authorization and friends', () => {
 		const masked = maskSensitiveHeaders([
 			{ key: 'Authorization', value: 'Bearer abc' },
