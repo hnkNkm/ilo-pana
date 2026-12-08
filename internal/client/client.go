@@ -5,13 +5,18 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	"ilo-pana/internal/config"
 	"ilo-pana/internal/request"
 	"ilo-pana/internal/response"
+	"ilo-pana/internal/sensitive"
 	"ilo-pana/internal/session"
 )
+
+// maxRedirects is the redirect hop limit (the same as net/http's default).
+const maxRedirects = 10
 
 // Client wraps HTTP client functionality
 type Client struct {
@@ -24,7 +29,8 @@ type Client struct {
 func New(cfg *config.Config) (*Client, error) {
 	client := &Client{
 		httpClient: &http.Client{
-			Timeout: cfg.Timeout,
+			Timeout:       cfg.Timeout,
+			CheckRedirect: checkRedirect,
 		},
 		config: cfg,
 	}
@@ -47,6 +53,51 @@ func New(cfg *config.Config) (*Client, error) {
 	}
 
 	return client, nil
+}
+
+// checkRedirect enforces the 10-hop limit and, when a hop leaves the host
+// the request started on, drops secret-bearing headers. net/http itself only
+// strips Authorization, WWW-Authenticate and Cookie on a host change, so
+// custom credentials such as X-Api-Key would otherwise be forwarded to the
+// redirect target.
+//
+// Headers are compared against the initial request: net/http rebuilds each
+// hop's headers from it, so a chain A -> B -> C is judged against A.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+	if !sameHost(via[0].URL, req.URL) {
+		for name := range req.Header {
+			if sensitive.ShouldStripOnRedirect(name) {
+				req.Header.Del(name)
+			}
+		}
+	}
+	return nil
+}
+
+// sameHost reports whether two URLs point at the same hostname and port.
+// An http -> https upgrade of the same hostname on the default ports counts
+// as the same host (it is the ubiquitous "force HTTPS" redirect).
+func sameHost(from, to *url.URL) bool {
+	if from.Hostname() != to.Hostname() {
+		return false
+	}
+	if from.Scheme == "http" && to.Scheme == "https" && from.Port() == "" && to.Port() == "" {
+		return true
+	}
+	return effectivePort(from) == effectivePort(to)
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 // executionResult carries the raw response and any non-fatal issues from the
