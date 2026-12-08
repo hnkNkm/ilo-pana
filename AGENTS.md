@@ -33,8 +33,8 @@ Pattern call-outs:
 - **`frontend/src/lib/app-client.ts` is the single frontend boundary to `$wailsjs`** (builds DTOs, calls bindings). Components never import `$wailsjs` directly.
 - **`client.Execute()` (CLI)** prints formatted output to stdout and honors `--fail`. **`client.ExecuteForGUI()`** returns `*response.ResponseData` and puts session-save problems in `.Warning`. GUI code must use the latter.
 - **DI**: storage interfaces (`collection.Storage`, `environment.Storage`, `session.Storage`) plus `service.Clock` (`service.RealClock()`). `NewFileStorage(dir)` takes a dir override; `""` means the default under `~/.ilo-pana/`.
-- **Persistence**: `jsonstore.Store[T]` (collections, environments) writes atomically (temp file + rename) with dirs 0700 and files 0600. `internal/session` has its own copy of this logic.
-- **Concurrency**: none. No goroutines, no `context` passed into `http.NewRequest`, no cancellation of in-flight GUI requests (only `TimeoutMs`, default 30 s, clamped to 300 s). No Wails events are emitted.
+- **Persistence**: `jsonstore.Store[T]` (collections, environments) writes atomically (temp file + rename) with dirs 0700 and files 0600. `internal/session` is built on the same store. Writers to one directory share a process-wide lock; `Store.Update(name, fn)` is the atomic read-modify-write used by the services and session `Save`. Writes reject names that `SanitizeName` would alter (and new names differing only by case); existing files still load.
+- **Concurrency**: Wails runs bound calls concurrently, hence the per-directory store lock. `client.ExecuteContext` / `ExecuteForGUIContext` accept a `context.Context` for cancellation (not yet wired to the GUI); otherwise only `TimeoutMs` (default 30 s, clamped to 300 s) bounds a request. No Wails events are emitted.
 
 ## Key Directories
 
@@ -46,8 +46,9 @@ Pattern call-outs:
 | `internal/variables` | `{{VAR}}` `Expander`, `ParseVariables` | CLI + GUI |
 | `internal/request` | `Build`, `ValidateURL`, `ValidateMethod`, multipart/urlencoded bodies | CLI + GUI |
 | `internal/client` | `New`, `Execute`, `ExecuteForGUI` | CLI + GUI |
-| `internal/response` | `ResponseData`, `Handler`, `SensitiveHeaders`, 10 MB cap (`MaxResponseSize`, GUI path only) | CLI + GUI |
-| `internal/session` | Cookie/header sessions (`Manager`, `FileStorage`, `CookieTracker`) | CLI; GUI via `client.New` |
+| `internal/response` | `ResponseData`, `Handler`, 10 MB cap (`MaxResponseSize`, GUI path only) | CLI + GUI |
+| `internal/session` | Cookie/header sessions (`Manager`, `FileStorage`, recording cookie jar) | CLI; GUI via `client.New` |
+| `internal/sensitive` | `IsSensitiveHeader`, `ShouldStripOnRedirect`: the one list of secret header names | response, session, client |
 | `internal/jsonstore` | Generic `Store[T]`, `ErrNotFound`, `SanitizeName` | GUI |
 | `internal/collection`, `internal/environment` | Saved requests / named variable sets + `Storage` + `FileStorage` | GUI |
 | `internal/service` | `RequestExecutor`, `CollectionService`, `EnvironmentService`, `OpenAPIImporter`, `Clock` | GUI |
@@ -85,19 +86,16 @@ Release: push a `v*` tag; `.github/workflows/release.yml` runs GoReleaser v2 (`.
 - **Errors**: wrap with `fmt.Errorf("context: %w", err)`. Sentinels and helpers:
   - `config.ErrUsage`: `main.go` exits 2 and prints nothing more (the flag package already printed usage).
   - `jsonstore.ErrNotFound` with `jsonstore.IsNotFound`; `collection.IsNotExist` and `environment.IsNotExist` delegate to it.
-  - `session.IsNotExist` is string-based (matches "not found"); session storage does not wrap a sentinel.
+  - `session.IsNotExist` delegates to `jsonstore.IsNotFound` too; `jsonstore.ErrInvalidName` / `ErrNameConflict` mark rejected names.
   - Other errors are plain `fmt.Errorf`; there are no custom error types.
 - **Constructors** are `NewX` (`NewApp`, `NewManager`, `NewFileStorage`, `NewRequestExecutor(environments)`, `NewCollectionService(storage, clock)`); `client.New`, `variables.New`, `response.New` and `jsonstore.New[T](dir, kind)` follow the same idea.
 - **Variable expansion** `{{VAR}}` (regex `[a-zA-Z_][a-zA-Z0-9_]*`, spaces allowed). Undefined variables stay as literal `{{X}}`.
-  - CLI (`config.ParseWith`): `-var` > env file (`--env-file`, else `./.env` if present) > system env. Only the URL reports undefined-variable warnings; headers and body expand silently.
-  - GUI (`service.RequestExecutor.Execute`): request `Variables` > selected `Environment` > system env. The GUI never reads `.env`. If the merged variable map is empty, no expansion happens at all.
-- **Sensitive-header masking** has three different lists:
-  - `response.SensitiveHeaders`: authorization, x-api-key, x-auth-token, cookie, x-access-token, x-secret-key, proxy-authorization. It does NOT include Set-Cookie. Masked as first 6 chars + `***MASKED***` (or just `***MASKED***` for values of 10 chars or fewer). `-v` disables it in the CLI. The GUI always uses `Verbose=false`, so GUI headers are always masked.
-  - `session/storage.go: isSensitiveHeader` (substring match, for `session show`).
-  - `frontend/src/lib/request-draft.ts: SENSITIVE_HEADERS` (includes set-cookie; values are blanked in localStorage history).
+  - CLI (`config.ParseWith`): `-var` > env file (`--env-file`, else `./.env` if present) > system env. Undefined variables in URL, headers and body are warned about once per name. `os.LookupEnv` is used, so an empty env value counts as defined.
+  - GUI (`service.RequestExecutor.Execute`): request `Variables` > selected `Environment` > system env. The GUI never reads `.env` and never reads the process environment (`variables.NewIsolated`, so shared collections cannot exfiltrate secrets). Expansion always runs; undefined variables are reported as `undefined variables: A, B` in `ResponseData.Warning` (or appended to the error if the request fails).
+- **Sensitive headers**: `internal/sensitive.IsSensitiveHeader` (exact names incl. set-cookie, proxy-authorization, x-csrf-token, plus suffixes like `*-token`, `*-api-key`) drives response masking (first 6 chars + `***MASKED***`, or just `***MASKED***` for values of 10 chars or fewer; `-v` disables it in the CLI, the GUI always masks) and `session show`. `frontend/src/lib/request-draft.ts: SENSITIVE_HEADERS` is a separate frontend list. On a redirect that changes hostname or port, `client.checkRedirect` also drops every header matching `ShouldStripOnRedirect` (sensitive set + names containing token/secret/key/auth/session/cookie); limit 10 hops.
 - **Wails DTOs**: `service.RequestParams` has no JSON tags, so the frontend sends PascalCase keys (`Method`, `URL`, `TimeoutMs`, ...). `config.FormField` has lowercase tags.
 - **Frontend state**: Svelte 5 runes (`$state`, `$derived`, `$props`). State lives in `App.svelte` and flows via props down and callbacks up (`onresponse`, `oncollectionchanged`, ...); there are no `svelte/store` stores. `RequestEditor` exposes `{snapshotDraft, applyDraft, send}` via `bind:this`.
-- **Persistence**: `~/.ilo-pana/{sessions,collections,environments}/<name>.json`. Names are sanitized (`/ \ .. ~ : * ? " < > |` become `_`), so colliding names share a file. Request history lives in `localStorage` key `ilo-pana-request-history` (max 10, deduped by method+URL). `RequestDraft` (`request-draft.ts`, `DRAFT_VERSION = 1`) is the shared format for history, collections and imports.
+- **Persistence**: `~/.ilo-pana/{sessions,collections,environments}/<name>.json`. Names containing `/ \ .. ~ : * ? " < > |`, control characters, empty/`.`/`..` or >128 bytes are rejected on write, and a new name that differs only by case from an existing one is rejected. `Load`/`Delete` still sanitize so older files stay reachable. Request history lives in `localStorage` key `ilo-pana-request-history` (max 10, deduped by method+URL). `RequestDraft` (`request-draft.ts`, `DRAFT_VERSION = 1`) is the shared format for history, collections and imports.
 - **Language**: English for code, comments, docs and commits.
 - **Commit in work units**: one issue/feature/bugfix per commit; don't batch unrelated changes or leave several units uncommitted together.
 
@@ -123,7 +121,7 @@ Release: push a `v*` tag; `.github/workflows/release.yml` runs GoReleaser v2 (`.
 
 ## Testing & QA
 
-- 19 Go test files; `go test ./...` passes. `cmd/ilo-pana` and `internal/session` have no test files; `commands/session_test.go` covers only `confirmClear`.
+- 19 Go test files; `go test ./...` passes. `cmd/ilo-pana` (main) has no test files; `internal/session` has a real suite (use `newManagerWithClock` and a fixed clock in the far future, since the std cookie jar uses real time).
 - Style is mixed: some table-driven with `t.Run`, some plain table loops. No `testdata/` (fixtures are inline, e.g. OpenAPI specs as string consts), no build tags, no `t.Skip`, no `t.Parallel`.
 - HTTP tests use `net/http/httptest` (no real network): `app_test.go`, `internal/client`, `internal/service/request_executor_test.go`. `app_test.go` exercises the `App` facade end to end via `newTestApp(t)` with `t.TempDir()` storages.
 - Tests must never touch the real home dir: use `t.TempDir()` and `NewFileStorage(dir)`.
@@ -136,13 +134,13 @@ Release: push a `v*` tag; `.github/workflows/release.yml` runs GoReleaser v2 (`.
 
 - **Fresh clone breaks `go build ./...`**: `main.go` embeds `frontend/dist`, which is gitignored. Run `cd frontend && pnpm install && pnpm build` first, or build only `./cmd/ilo-pana`.
 - **Adding or changing a bound method** needs three steps: edit `app.go`, run `wails generate module` (or `wails dev/build`) and commit the `frontend/wailsjs/` diff, and add a typed wrapper in `app-client.ts`. `Greet`, `ExecuteRequestSimple` and `ExecuteRequestWithTimeout` are bound but unused by the frontend.
-- **`internal/config/parser.go` was dead code and is deleted.** The live paths are `parseHeaders()` in `config.go` and `request.ValidateURL()` in `internal/request/request.go`; edit those. `ValidateURL` only warns on localhost/127.0.0.1/0.0.0.0/::1 (stderr); it does not block. In the GUI it runs twice (executor and `Build`), so the warning prints twice.
+- **`internal/config/parser.go` was dead code and is deleted.** The live paths are `parseHeaders()` in `config.go` and `request.ValidateURL()` in `internal/request/request.go`; edit those. `ValidateURL` only warns on localhost/127.0.0.1/0.0.0.0/::1 (stderr); it does not block. It runs once per request, in `Build`.
 - **Verbose is the `-v` flag.** There is no `API_TESTER_VERBOSE` env var, although `CLAUDE.md` still shows one.
 - **CLI flags must precede the URL** (Go `flag` stops at the first non-flag). Flags: `-X -d -H -var -timeout -v --env-file --session --session-new --session-save-headers --fail`. `--fail` exits 1 on HTTP ≥ 400. Exit codes: 2 for flag errors, 1 for other errors.
 - **`ilo-pana --help`/`-h` prints only a short help** (`printHelp` in `main.go`); full flag usage appears only on parse errors or a missing URL.
-- **`--session-new` does not overwrite an existing session** (flag text and README say it does). A corrupt session file without `--session-new` is silently treated as empty. Session cookies loaded from disk are not re-saved: `Manager.Save` writes only cookies seen in the current process. [from code reading, not run]
-- **`session clear` accepts `--force` or `-y`, not `-f`**, despite the help text. Its flags (and `session show -v/--verbose`) must precede the name: `ilo-pana session clear --force <name>`, because each uses its own `flag.FlagSet` and `flag` stops at the first non-flag (`commands/session.go`: `fs.Parse(args)` then `fs.Arg(0)`).
-- **`internal/session` duplicates `jsonstore` logic** (atomic write, `SanitizeName`) and is untested. Several of its exports are unused (`GetHeaders`, `SetVariable`, `GetVariable`, `Clear`, `CookieTracker.GetCookiesForURL`), as are `env.LoadMultiple`, `Loader.Merge`, `Loader.Get` and `Expander.Set`. `Config.Variables` and `Config.EnvFile` are set but never read.
+- **Sessions**: `--session NAME` creates a missing session on first save; `--session-new` (`RequestParams.SessionNew`) discards the stored one; a corrupt file is an error (file untouched) suggesting `--session-new`. A recording `http.CookieJar` wrapper journals every `SetCookies` (including redirect hops); `Save` merges that journal into the file (Max-Age/Expires, deletions, expired pruning, host-only flag). The directory is injectable (`Config.SessionDir`, `RequestExecutor.SessionDir`).
+- **`session clear` accepts `-f`, `-y` or `--force`.** Its flags (and `session show -v/--verbose`) must precede the name: `ilo-pana session clear --force <name>`, because each uses its own `flag.FlagSet` and `flag` stops at the first non-flag (`commands/session.go`: `fs.Parse(args)` then `fs.Arg(0)`).
+- Unused exports remain in `env.LoadMultiple`, `Loader.Merge`, `Loader.Get` and `Expander.Set`. `Config.Variables` and `Config.EnvFile` are set but never read.
 - **CLI body reading is unbounded** (`response.Handler.Process`); only `ProcessToStruct` (GUI) enforces the 10 MB limit.
 - `request.ValidMethods` includes TRACE and CONNECT, though `-X` help lists only 7 methods.
 - **Release/CI**: `release.yml` pins Go `1.21` (go.mod is 1.24.0). GoReleaser builds the CLI only (`CGO_ENABLED=0`, linux/darwin/windows × amd64/arm64). Its ldflags `-X main.version/commit/date` target variables that don't exist, and the archive lists `LICENSE*` but no LICENSE file exists.
