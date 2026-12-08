@@ -35,6 +35,20 @@ type Hop struct {
 	StatusCode int
 }
 
+// Timing is a phase breakdown of one request. A phase that did not happen
+// is zero: DNS for an IP-literal host, Connect and TLS on a reused
+// connection, TLS for plain HTTP. With redirects, DNS, Connect and TLS add
+// up over every connection that was opened; FirstByte is measured from the
+// start of the request to the first byte of the final response.
+type Timing struct {
+	DNS       time.Duration // name resolution
+	Connect   time.Duration // TCP connect
+	TLS       time.Duration // TLS handshake
+	FirstByte time.Duration // time to first byte (includes the phases above)
+	Download  time.Duration // first byte until the body was read
+	Total     time.Duration // whole request, equal to Result.Elapsed
+}
+
 // Result is everything known about one executed request.
 type Result struct {
 	// Request is the first request as sent. Requests re-sent after a
@@ -63,6 +77,9 @@ type Result struct {
 
 	// Elapsed is the time from sending the request until the body was read.
 	Elapsed time.Duration
+
+	// Timing breaks Elapsed down into phases.
+	Timing Timing
 
 	// SessionSaveErr is set when the session could not be saved; the
 	// request itself succeeded.

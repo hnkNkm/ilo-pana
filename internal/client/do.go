@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,9 +22,16 @@ type recorderKey struct{}
 // a request is in flight. Callbacks may run on different goroutines.
 type recorder struct {
 	mu        sync.Mutex
-	hop       int // index of the request currently being written (0 = initial)
+	start     time.Time
+	hop       int // number of connections requested so far; 1 = the initial request
 	headers   []Header
 	redirects []Hop
+
+	dns, connect, tls time.Duration
+	dnsStart          time.Time
+	tlsStart          time.Time
+	connectStart      map[string]time.Time // by network+address
+	firstByte         time.Duration
 }
 
 func (r *recorder) trace() *httptrace.ClientTrace {
@@ -32,6 +40,52 @@ func (r *recorder) trace() *httptrace.ClientTrace {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.hop++
+		},
+		DNSStart: func(httptrace.DNSStartInfo) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.dnsStart = time.Now()
+		},
+		DNSDone: func(httptrace.DNSDoneInfo) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if !r.dnsStart.IsZero() {
+				r.dns += time.Since(r.dnsStart)
+			}
+		},
+		ConnectStart: func(network, addr string) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.connectStart == nil {
+				r.connectStart = map[string]time.Time{}
+			}
+			r.connectStart[network+" "+addr] = time.Now()
+		},
+		ConnectDone: func(network, addr string, err error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			// Only the attempt that connected counts; failed or slower
+			// attempts (dual-stack races) are not part of the wait.
+			if started, ok := r.connectStart[network+" "+addr]; ok && err == nil {
+				r.connect += time.Since(started)
+			}
+		},
+		TLSHandshakeStart: func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.tlsStart = time.Now()
+		},
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if err == nil && !r.tlsStart.IsZero() {
+				r.tls += time.Since(r.tlsStart)
+			}
+		},
+		GotFirstResponseByte: func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.firstByte = time.Since(r.start)
 		},
 		WroteHeaderField: func(key string, value []string) {
 			r.mu.Lock()
@@ -44,6 +98,17 @@ func (r *recorder) trace() *httptrace.ClientTrace {
 			}
 		},
 	}
+}
+
+// timing assembles the breakdown once the total time is known.
+func (r *recorder) timing(total time.Duration) Timing {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t := Timing{DNS: r.dns, Connect: r.connect, TLS: r.tls, FirstByte: r.firstByte, Total: total}
+	if t.FirstByte > 0 && total > t.FirstByte {
+		t.Download = total - t.FirstByte
+	}
+	return t
 }
 
 func (r *recorder) addRedirect(h Hop) {
@@ -76,7 +141,7 @@ func (c *Client) do(ctx context.Context, maxBody int64) (*Result, error) {
 		return nil, err
 	}
 
-	rec := &recorder{}
+	rec := &recorder{start: time.Now()}
 	ctx = context.WithValue(req.Context(), recorderKey{}, rec)
 	req = req.WithContext(httptrace.WithClientTrace(ctx, rec.trace()))
 
@@ -87,13 +152,14 @@ func (c *Client) do(ctx context.Context, maxBody int64) (*Result, error) {
 	}}
 	res.Request.Body = captureBody(req)
 
-	start := time.Now()
+	start := rec.start
 	resp, err := c.httpClient.Do(req)
 	rec.mu.Lock()
 	res.Request.Headers = rec.headers
 	res.Redirects = rec.redirects
 	rec.mu.Unlock()
 	if err != nil {
+		res.Timing = rec.timing(time.Since(start))
 		return res, fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
@@ -109,6 +175,7 @@ func (c *Client) do(ctx context.Context, maxBody int64) (*Result, error) {
 	res.Body = body.data
 	res.Truncated = body.truncated
 	res.Elapsed = time.Since(start)
+	res.Timing = rec.timing(res.Elapsed)
 
 	if c.session != nil {
 		res.SessionSaveErr = c.session.Save()

@@ -64,6 +64,7 @@ type Config struct {
 	SessionNew     bool
 	SessionHeaders bool
 	FailStatus     bool
+	Timing         bool // print a timing breakdown
 	ShowVersion    bool // --version was given; no request is made
 }
 
@@ -126,6 +127,7 @@ type cliFlags struct {
 	sessionNew     *bool
 	sessionHeaders *bool
 	failStatus     *bool
+	timing         *bool
 	version        *bool
 }
 
@@ -278,6 +280,7 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 		SessionNew:     *flags.sessionNew,
 		SessionHeaders: *flags.sessionHeaders,
 		FailStatus:     *flags.failStatus,
+		Timing:         *flags.timing,
 	}, nil
 }
 
@@ -334,6 +337,7 @@ func newFlags(output io.Writer) *cliFlags {
 		sessionNew:     fs.Bool("session-new", false, "Reset the session before use: discard its stored cookies and headers"),
 		sessionHeaders: fs.Bool("session-save-headers", false, "Save custom headers to session"),
 		failStatus:     fs.Bool("fail", false, "Exit with a non-zero status code if the HTTP response is 4xx or 5xx (like curl --fail)"),
+		timing:         fs.Bool("timing", false, "Show a timing breakdown (DNS, connect, TLS, first byte, download, total); also shown with -v"),
 		version:        fs.Bool("version", false, "Print version information and exit"),
 	}
 	fs.Var(&f.headers, "H", "HTTP headers (format: 'Key: Value'), can be specified multiple times. A Host header sets the request's Host")

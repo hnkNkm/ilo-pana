@@ -137,7 +137,7 @@ func (c *Client) Execute() error {
 func (c *Client) ExecuteContext(ctx context.Context) error {
 	result, err := c.Do(ctx)
 	if result != nil {
-		printResult(os.Stdout, result, c.config.Verbose, err == nil)
+		printResult(os.Stdout, result, printOptions{Verbose: c.config.Verbose, Timing: c.config.Timing}, err == nil)
 	}
 	if err != nil {
 		return err

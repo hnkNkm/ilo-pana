@@ -7,13 +7,21 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"ilo-pana/internal/response"
 )
 
+// printOptions controls the CLI's human-readable output.
+type printOptions struct {
+	Verbose bool // show secrets unmasked, and the timing breakdown
+	Timing  bool // show the timing breakdown
+}
+
 // printResult writes a human-readable account of a request and its result.
-func printResult(w io.Writer, r *Result, verbose, responded bool) {
+func printResult(w io.Writer, r *Result, opts printOptions, responded bool) {
+	verbose := opts.Verbose
 	fmt.Fprintf(w, "\n→ %s %s\n", r.Request.Method, r.Request.URL)
 	for _, h := range sortedFields(r.Request.Headers) {
 		fmt.Fprintf(w, "→ %s: %s\n", h.Name, maskFor(h, verbose))
@@ -40,6 +48,9 @@ func printResult(w io.Writer, r *Result, verbose, responded bool) {
 		fmt.Fprintf(w, "← %s: %s\n", h.Name, maskFor(h, verbose))
 	}
 	fmt.Fprintln(w)
+	if opts.Timing || opts.Verbose {
+		fmt.Fprintf(w, "← %s\n\n", formatTiming(r.Timing))
+	}
 
 	if len(r.Body) == 0 {
 		fmt.Fprintln(w, "← (empty response body)")
@@ -73,4 +84,32 @@ func indentJSON(data []byte) ([]byte, bool) {
 		return nil, false
 	}
 	return buf.Bytes(), true
+}
+
+// formatTiming renders a timing breakdown on one line, leaving out the
+// connection phases that did not happen (IP host, reused connection, HTTP).
+func formatTiming(t Timing) string {
+	var parts []string
+	add := func(label string, d time.Duration, always bool) {
+		if d > 0 || always {
+			parts = append(parts, fmt.Sprintf("%s %s", label, formatDuration(d)))
+		}
+	}
+	add("dns", t.DNS, false)
+	add("connect", t.Connect, false)
+	add("tls", t.TLS, false)
+	add("first byte", t.FirstByte, true)
+	add("download", t.Download, true)
+	add("total", t.Total, true)
+	return "timing: " + strings.Join(parts, " | ")
+}
+
+// formatDuration renders a duration in milliseconds with a decimal when
+// small, e.g. "0.4ms", "12ms", "1250ms".
+func formatDuration(d time.Duration) string {
+	ms := float64(d) / float64(time.Millisecond)
+	if ms < 10 {
+		return fmt.Sprintf("%.1fms", ms)
+	}
+	return fmt.Sprintf("%.0fms", ms)
 }
