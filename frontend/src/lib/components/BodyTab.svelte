@@ -69,6 +69,18 @@
 			<Button variant="outline" size="sm" onclick={beautify} disabled={request.body.trim() === ''} title="Re-indent the JSON body">
 				<WandSparkles class="h-4 w-4" aria-hidden="true" /> Beautify
 			</Button>
+			{#if request.body.trim() !== ''}
+				{#if !checkable}
+					<p class="text-xs text-muted-foreground">Too large to check while typing.</p>
+				{:else if jsonProblem}
+					<p class="flex flex-wrap items-center gap-2 text-xs text-warning" role="status">
+						<span>Invalid JSON: {jsonProblem.message} (line {jsonProblem.line}, column {jsonProblem.column}).</span>
+						<Button variant="ghost" size="sm" class="h-6 px-2 text-xs" onclick={showError}>Go to error</Button>
+					</p>
+				{:else}
+					<p class="text-xs text-success">Valid JSON</p>
+				{/if}
+			{/if}
 		{/if}
 	</div>
 	{#if request.contentTypeNotice}
@@ -93,18 +105,6 @@
 			multiline
 			fieldClass="min-h-[140px]"
 		/>
-		{#if isJson && request.body.trim() !== ''}
-			{#if !checkable}
-				<p class="text-xs text-muted-foreground">Too large to check while typing.</p>
-			{:else if jsonProblem}
-				<p class="flex flex-wrap items-center gap-2 text-xs text-warning" role="status">
-					<span>Invalid JSON: {jsonProblem.message} (line {jsonProblem.line}, column {jsonProblem.column}).</span>
-					<Button variant="ghost" size="sm" class="h-6 px-2 text-xs" onclick={showError}>Go to error</Button>
-				</p>
-			{:else}
-				<p class="text-xs text-success">Valid JSON</p>
-			{/if}
-		{/if}
 	{:else}
 		<div class="space-y-2">
 			{#each request.formFields as f (f.id)}
