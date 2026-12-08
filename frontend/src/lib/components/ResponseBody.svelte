@@ -86,7 +86,7 @@
 		<VirtualText text={content} {result} current={searching ? position : -1} label="Response body" />
 	{:else if searching}
 		<pre class={panelClass} bind:this={panel}>{#each segments as seg, i (i)}{#if seg.match >= 0}<mark
-						class="rounded-sm text-foreground {seg.match === position ? 'bg-warning text-warning-foreground' : 'bg-warning/30'}"
+						class="rounded-sm text-foreground {seg.match === position ? 'bg-warning text-warning-foreground' : 'bg-warning/25'}"
 						data-current={seg.match === position ? '' : undefined}>{seg.text}</mark>{:else}{seg.text}{/if}{/each}</pre>
 	{:else}
 		<pre class={panelClass}>{content}</pre>

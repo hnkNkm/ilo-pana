@@ -55,7 +55,7 @@
 		<div style="transform: translateY({win.offsetTop}px)">
 			{#each visibleRows as row (row)}
 				<div class="whitespace-pre" style="height: {ROW_HEIGHT}px; line-height: {ROW_HEIGHT}px">{#each rowSegments(text, rows, row, result) as seg, i (i)}{#if seg.match >= 0}<mark
-								class="rounded-sm text-foreground {seg.match === current ? 'bg-warning text-warning-foreground' : 'bg-warning/30'}">{seg.text}</mark>{:else}{seg.text}{/if}{/each}</div>
+								class="rounded-sm text-foreground {seg.match === current ? 'bg-warning text-warning-foreground' : 'bg-warning/25'}">{seg.text}</mark>{:else}{seg.text}{/if}{/each}</div>
 			{/each}
 		</div>
 	</div>

@@ -134,8 +134,9 @@
 
 	function highlightClass(entry: TreeEntry): string {
 		if (!searching) return '';
-		if (entry.index === currentMatchEntry) return 'bg-warning/30';
-		if (matchSet.has(entry.index)) return 'bg-warning/10';
+		// Not a tinted fill: a warning-coloured fill would not keep the syntax colours readable in the dark theme.
+		if (entry.index === currentMatchEntry) return 'bg-accent shadow-[inset_3px_0_0_var(--warning)] ring-1 ring-inset ring-warning';
+		if (matchSet.has(entry.index)) return 'bg-accent shadow-[inset_3px_0_0_var(--warning)]';
 		return '';
 	}
 
