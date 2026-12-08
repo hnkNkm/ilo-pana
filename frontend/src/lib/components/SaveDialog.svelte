@@ -10,11 +10,26 @@
 		DialogHeader,
 		DialogTitle,
 	} from '$lib/components/ui/dialog';
+	import CollectionCombobox from '$lib/components/CollectionCombobox.svelte';
+	import { saveNotice } from '$lib/collection-rules';
 	import { app } from '$lib/state/app.svelte';
 	import { ui } from '$lib/state/ui.svelte';
 
 	let collectionName = $state('');
 	let requestName = $state('');
+
+	// Opening starts from where the request came from (or was last saved), keeping the last collection otherwise.
+	$effect(() => {
+		if (!ui.saveDialogOpen) return;
+		if (app.savedAs) {
+			collectionName = app.savedAs.collection;
+			requestName = app.savedAs.name;
+		} else {
+			requestName = '';
+		}
+	});
+
+	const notice = $derived(saveNotice(app.collections, collectionName, requestName));
 
 	async function save() {
 		if (await app.saveCurrentRequest(collectionName, requestName)) ui.saveDialogOpen = false;
@@ -36,15 +51,20 @@
 		>
 			<div class="space-y-1">
 				<Label for="collection-name-input" class="text-sm">Collection</Label>
-				<Input id="collection-name-input" type="text" placeholder="Collection name" bind:value={collectionName} class="font-mono" />
+				<CollectionCombobox id="collection-name-input" bind:value={collectionName} />
 			</div>
 			<div class="space-y-1">
 				<Label for="request-name-input" class="text-sm">Request name</Label>
 				<Input id="request-name-input" type="text" placeholder="e.g. get-pikachu" bind:value={requestName} class="font-mono" />
 			</div>
+			{#if notice.kind !== 'none'}
+				<p class="text-xs {notice.kind === 'overwrite' ? 'font-medium text-warning' : 'text-muted-foreground'}" role="status">{notice.text}</p>
+			{/if}
 			<DialogFooter>
 				<Button type="button" variant="outline" onclick={() => (ui.saveDialogOpen = false)}>Cancel</Button>
-				<Button type="submit">Save</Button>
+				<Button type="submit" variant={notice.kind === 'overwrite' ? 'destructive' : 'default'}>
+					{notice.kind === 'overwrite' ? 'Overwrite' : 'Save'}
+				</Button>
 			</DialogFooter>
 		</form>
 	</DialogContent>

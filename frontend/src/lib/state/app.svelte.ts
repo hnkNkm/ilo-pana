@@ -63,6 +63,8 @@ export class AppState {
 	historyUrls = $derived([...new Set(this.history.map((h) => h.url))]);
 	/** Variables of the selected environment (for the resolved-URL preview, tooltips and completion). */
 	environmentVariables = $state<VariableMap>({});
+	/** The collection request the editor was loaded from or last saved as, to prefill the Save dialog. */
+	savedAs = $state<{ collection: string; name: string } | null>(null);
 	private environmentLoad = 0;
 
 	/** Every variable a request would see: the environment's, overridden by the request's own enabled ones. */
@@ -194,6 +196,7 @@ export class AppState {
 	}
 
 	private load(draft: RequestDraft) {
+		this.savedAs = null;
 		this.req.apply(draft);
 		this.req.markClean();
 		this.lastResult = NO_RESULT;
@@ -317,9 +320,10 @@ export class AppState {
 		}
 	}
 
-	async loadSavedRequest(req: SavedRequest) {
+	async loadSavedRequest(req: SavedRequest, collectionName?: string) {
 		if (!(await this.confirmDiscard())) return;
 		this.load(fromSavedRequest(req));
+		if (collectionName) this.savedAs = { collection: collectionName, name: req.name };
 	}
 
 	saveCurrentRequest(collectionName: string, requestName: string): Promise<boolean> {
@@ -336,6 +340,7 @@ export class AppState {
 			const draft = this.req.snapshot();
 			const message = await saveDraftToCollection(collectionName, requestName, draft);
 			this.req.markClean(draft);
+			this.savedAs = { collection: collectionName.trim(), name: requestName.trim() };
 			return message;
 		}, true);
 	}

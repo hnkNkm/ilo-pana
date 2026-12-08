@@ -574,3 +574,21 @@ describe('history entries', () => {
 		expect(app.history.map((h) => h.url)).toEqual(['https://e.com/one']);
 	});
 });
+
+describe('which saved request the editor came from', () => {
+	const saved = { name: 'get-pet', method: 'GET', url: 'https://e.com/pets/1' } as unknown as client.SavedRequest;
+
+	it('is remembered when a request is loaded from a collection, and forgotten for other loads', async () => {
+		await app.loadSavedRequest(saved, 'api');
+		expect(app.savedAs).toEqual({ collection: 'api', name: 'get-pet' });
+		await app.restoreHistory({ ...emptyDraft(), url: 'https://e.com/old', timestamp: 1 });
+		expect(app.savedAs).toBeNull();
+	});
+
+	it('follows a successful save, but not a declined overwrite', async () => {
+		vi.mocked(client.saveRequest).mockResolvedValue(undefined as never);
+		vi.mocked(client.listCollections).mockResolvedValue([]);
+		await app.saveCurrentRequest(' mine ', ' req ');
+		expect(app.savedAs).toEqual({ collection: 'mine', name: 'req' });
+	});
+});

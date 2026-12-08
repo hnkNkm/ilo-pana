@@ -29,7 +29,7 @@
 					<li class="flex items-center gap-1 pr-1 hover:bg-accent">
 						<button
 							class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-							onclick={() => app.loadSavedRequest(req)}
+							onclick={() => app.loadSavedRequest(req, c.name)}
 							title={`Load ${req.method} ${req.url}`}
 						>
 							<span class={`w-11 shrink-0 text-right text-[11px] font-bold ${methodColorClass(req.method)}`}>{req.method}</span>
