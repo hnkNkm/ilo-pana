@@ -69,8 +69,9 @@ debug
 *.prof
 *.pprof
 
-# Claude artifacts
+# AI tool state
 .claude/
+.omp/
 
 # Playwright MCP artifacts
 .playwright-mcp/
