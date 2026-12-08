@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func runCLI(args ...string) (code int, stdout, stderr string) {
@@ -63,6 +64,15 @@ func TestRun_RuntimeErrorsExitOne(t *testing.T) {
 	}
 }
 
+func emptyEnvFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "empty.env")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // The reproduced bug: flags after the URL were silently dropped and a GET
 // was sent.
 func TestRun_FlagsAfterURLAreApplied(t *testing.T) {
@@ -71,25 +81,82 @@ func TestRun_FlagsAfterURLAreApplied(t *testing.T) {
 		method, ctype, host = r.Method, r.Header.Get("Content-Type"), r.Host
 		b, _ := io.ReadAll(r.Body)
 		body = string(b)
+		w.Write([]byte("response body"))
 	}))
 	defer srv.Close()
 
-	envFile := filepath.Join(t.TempDir(), "empty.env")
-	if err := os.WriteFile(envFile, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	// Keep the request/response dump out of the test log.
-	oldOut := os.Stdout
-	devnull, _ := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	os.Stdout = devnull
-	code, _, stderr := runCLI("-env-file", envFile, srv.URL+"/a", "-d", `{"k":1}`, "-H", "Host: example.org")
-	os.Stdout = oldOut
-	devnull.Close()
-
+	code, stdout, stderr := runCLI("-env-file", emptyEnvFile(t), srv.URL+"/a", "-d", `{"k":1}`, "-H", "Host: example.org")
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr: %s", code, stderr)
 	}
 	if method != "POST" || body != `{"k":1}` || ctype != "application/json" || host != "example.org" {
 		t.Errorf("server saw method=%q body=%q content-type=%q host=%q", method, body, ctype, host)
+	}
+	// stdout is the body and nothing else; the exchange is on stderr.
+	if stdout != "response body" {
+		t.Errorf("stdout = %q, want only the body", stdout)
+	}
+	if !strings.Contains(stderr, "→ POST "+srv.URL+"/a") || !strings.Contains(stderr, "← HTTP/1.1 200 OK") {
+		t.Errorf("stderr should describe the exchange:\n%s", stderr)
+	}
+}
+
+func TestRun_SilentAndPipeFriendly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"a":1}`))
+	}))
+	defer srv.Close()
+
+	code, stdout, stderr := runCLI("-s", "-env-file", emptyEnvFile(t), "-var", "X=1", "-H", "A: 1", "-H", "a: 2", srv.URL+"/{{UNDEFINED}}")
+	if code != 0 || stdout != `{"a":1}` {
+		t.Errorf("exit %d stdout %q", code, stdout)
+	}
+	if stderr != "" {
+		t.Errorf("-s must silence every diagnostic (undefined variable, duplicate header, local address, request/response), got:\n%s", stderr)
+	}
+}
+
+func TestRun_ExitCodes(t *testing.T) {
+	envFile := emptyEnvFile(t)
+	notFound := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "nope", 404) }))
+	defer notFound.Close()
+	if code, _, _ := runCLI("-env-file", envFile, notFound.URL); code != 0 {
+		t.Errorf("404 without --fail: exit %d, want 0", code)
+	}
+	if code, _, stderr := runCLI("-env-file", envFile, "--fail", notFound.URL); code != 22 || !strings.Contains(stderr, "HTTP status 404") {
+		t.Errorf("--fail on 404: exit %d, stderr %q; want 22", code, stderr)
+	}
+
+	closed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+	if code, _, _ := runCLI("-env-file", envFile, closedURL); code != 3 {
+		t.Errorf("connection refused: exit %d, want 3", code)
+	}
+
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer slow.Close()
+	if code, _, _ := runCLI("-env-file", envFile, "-timeout", "50ms", slow.URL); code != 4 {
+		t.Errorf("timeout: exit %d, want 4", code)
+	}
+
+	if code, _, _ := runCLI("-env-file", envFile, "ftp://x.test"); code != 1 {
+		t.Errorf("unsupported scheme: exit %d, want 1", code)
+	}
+}
+
+func TestRun_UsageDocumentsExitCodesAndOutput(t *testing.T) {
+	_, stdout, _ := runCLI("--help")
+	for _, want := range []string{"Exit codes:", "22  HTTP status >= 400 with --fail", "4   timeout", "3   connection, DNS or TLS failure", "5   an --assert check failed",
+		"-s ", "-i ", "-o ", "-raw", "-timing", "only the response body"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("usage missing %q:\n%s", want, stdout)
+		}
 	}
 }

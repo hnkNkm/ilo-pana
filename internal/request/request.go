@@ -29,7 +29,11 @@ var ValidMethods = func() map[string]bool {
 
 // Build creates an HTTP request from the configuration
 func Build(cfg *config.Config) (*http.Request, error) {
-	if err := ValidateURL(cfg.URL); err != nil {
+	warnings := io.Writer(os.Stderr)
+	if cfg.Silent {
+		warnings = io.Discard
+	}
+	if err := validateURL(cfg.URL, warnings); err != nil {
 		return nil, fmt.Errorf("invalid URL: %w", err)
 	}
 
@@ -94,8 +98,13 @@ func Build(cfg *config.Config) (*http.Request, error) {
 	return req, nil
 }
 
-// ValidateURL performs security and format validation on the URL
+// ValidateURL performs security and format validation on the URL. A local
+// address only produces a warning on stderr.
 func ValidateURL(targetURL string) error {
+	return validateURL(targetURL, os.Stderr)
+}
+
+func validateURL(targetURL string, warnings io.Writer) error {
 	if targetURL == "" {
 		return errors.New("URL cannot be empty")
 	}
@@ -118,7 +127,7 @@ func ValidateURL(targetURL string) error {
 	blockedHosts := []string{"localhost", "127.0.0.1", "0.0.0.0", "::1"}
 	for _, blocked := range blockedHosts {
 		if lowerHost == blocked {
-			fmt.Fprintf(os.Stderr, "Warning: Connecting to local address %q\n", lowerHost)
+			fmt.Fprintf(warnings, "Warning: Connecting to local address %q\n", lowerHost)
 			break
 		}
 	}

@@ -470,3 +470,28 @@ func TestValidMethods_MatchConfigMethods(t *testing.T) {
 		t.Error("ValidateMethod(BREW) should fail")
 	}
 }
+
+func TestBuild_SilentSuppressesLocalAddressWarning(t *testing.T) {
+	capture := func(silent bool) string {
+		old := os.Stderr
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Stderr = w
+		_, buildErr := Build(&config.Config{Method: "GET", URL: "http://127.0.0.1:1/", Silent: silent})
+		w.Close()
+		os.Stderr = old
+		out, _ := io.ReadAll(r)
+		if buildErr != nil {
+			t.Fatal(buildErr)
+		}
+		return string(out)
+	}
+	if got := capture(false); !strings.Contains(got, "Connecting to local address") {
+		t.Errorf("warning missing without Silent: %q", got)
+	}
+	if got := capture(true); got != "" {
+		t.Errorf("Silent must suppress the warning, got %q", got)
+	}
+}

@@ -99,15 +99,15 @@ func TestFormatTiming(t *testing.T) {
 	}
 }
 
-func TestPrintResult_ShowsTimingOnlyWhenAsked(t *testing.T) {
+func TestPrintResponse_ShowsTimingOnlyWhenAsked(t *testing.T) {
 	res := &Result{
 		Request: RequestInfo{Method: "GET", URL: "http://x"}, Proto: "HTTP/1.1", Status: "200 OK", Body: []byte("hi"),
 		Timing: Timing{FirstByte: time.Millisecond, Total: 2 * time.Millisecond},
 	}
 	var plain, withTiming, verbose bytes.Buffer
-	printResult(&plain, res, printOptions{}, true)
-	printResult(&withTiming, res, printOptions{Timing: true}, true)
-	printResult(&verbose, res, printOptions{Verbose: true}, true)
+	printResponse(&plain, res, printOptions{})
+	printResponse(&withTiming, res, printOptions{Timing: true})
+	printResponse(&verbose, res, printOptions{Verbose: true})
 
 	if strings.Contains(plain.String(), "timing:") {
 		t.Errorf("timing shown without --timing:\n%s", plain.String())

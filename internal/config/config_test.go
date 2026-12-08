@@ -432,3 +432,29 @@ func TestParseHeaders_CaseInsensitiveDuplicatesLastWins(t *testing.T) {
 		t.Errorf("no duplicate warning: %q", warn.String())
 	}
 }
+
+func TestParseWith_OutputFlags(t *testing.T) {
+	cfg, _ := parseOK(t, "-s", "-i", "-o", "out.json", "--raw", "--timing", "https://x.test")
+	if !cfg.Silent || !cfg.Include || cfg.OutputFile != "out.json" || !cfg.Raw || !cfg.Timing {
+		t.Errorf("cfg = %+v", cfg)
+	}
+	cfg, _ = parseOK(t, "--silent", "--include", "--output", "o", "https://x.test")
+	if !cfg.Silent || !cfg.Include || cfg.OutputFile != "o" {
+		t.Errorf("long forms: cfg = %+v", cfg)
+	}
+	cfg, _ = parseOK(t, "https://x.test")
+	if cfg.Silent || cfg.Include || cfg.OutputFile != "" || cfg.Raw || cfg.Timing {
+		t.Errorf("defaults: cfg = %+v", cfg)
+	}
+}
+
+func TestParseWith_SilentSuppressesWarnings(t *testing.T) {
+	_, stderr := parseOK(t, "-s", "-H", "A: 1", "-H", "a: 2", "https://x.test/{{NOPE}}")
+	if stderr != "" {
+		t.Errorf("-s stderr = %q, want nothing", stderr)
+	}
+	_, stderr = parseOK(t, "-H", "A: 1", "-H", "a: 2", "https://x.test/{{NOPE}}")
+	if !strings.Contains(stderr, "Duplicate header") || !strings.Contains(stderr, "undefined variable: NOPE") {
+		t.Errorf("without -s the warnings must appear: %q", stderr)
+	}
+}

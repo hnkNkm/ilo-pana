@@ -25,8 +25,9 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run executes the CLI and returns the process exit code: 0 on success,
-// 1 on runtime errors, 2 on invalid command-line arguments.
+// run executes the CLI and returns the process exit code (see
+// client.ExitCode and the usage text): 0 on success, 2 on invalid
+// command-line arguments, otherwise the code of the failure.
 func run(args []string, stdout, stderr io.Writer) int {
 	// Check if this is a subcommand
 	if len(args) > 0 {
@@ -68,9 +69,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	httpClient.Stdout, httpClient.Stderr = stdout, stderr
 	if err := httpClient.Execute(); err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
-		return 1
+		return client.ExitCode(err)
 	}
 	return 0
 }

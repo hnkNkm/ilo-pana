@@ -4,6 +4,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,6 +28,11 @@ type Client struct {
 	// MaxBodyBytes limits how much of a response body Do keeps; 0 means no
 	// limit. ExecuteForGUI always applies response.MaxResponseSize.
 	MaxBodyBytes int64
+
+	// Stdout and Stderr receive the CLI output of Execute; nil means the
+	// process's os.Stdout / os.Stderr.
+	Stdout io.Writer
+	Stderr io.Writer
 }
 
 // New creates a new HTTP client with the specified configuration
@@ -134,23 +140,55 @@ func (c *Client) Execute() error {
 // ExecuteContext runs the request through Do and prints the outcome for the
 // CLI. Cancelling ctx aborts the request, including a response body that is
 // still being read.
+//
+// Output: stdout receives only the response body (plus, with -i, the status
+// line and headers before it); everything else (request, response status and
+// headers, warnings, timing) goes to stderr unless silent. The returned
+// error carries the process exit code, see ExitCode.
 func (c *Client) ExecuteContext(ctx context.Context) error {
+	stdout, stderr := c.Stdout, c.Stderr
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	diag := stderr
+	if c.config.Silent {
+		diag = io.Discard
+	}
+	opts := printOptions{Verbose: c.config.Verbose, Timing: c.config.Timing}
+
 	result, err := c.Do(ctx)
 	if result != nil {
-		printResult(os.Stdout, result, printOptions{Verbose: c.config.Verbose, Timing: c.config.Timing}, err == nil)
+		printRequest(diag, result, opts)
 	}
 	if err != nil {
 		return err
 	}
 
+	if c.config.Include {
+		printIncluded(stdout, result, c.config.Verbose)
+	} else {
+		printResponse(diag, result, opts)
+	}
 	if result.SessionSaveErr != nil {
-		// Log warning but don't fail the request
-		fmt.Printf("Warning: failed to save session: %v\n", result.SessionSaveErr)
+		// Warn but don't fail the request
+		fmt.Fprintf(diag, "Warning: failed to save session: %v\n", result.SessionSaveErr)
+	}
+
+	if c.config.OutputFile != "" {
+		if err := os.WriteFile(c.config.OutputFile, result.Body, 0o644); err != nil {
+			return fmt.Errorf("failed to write output file: %w", err)
+		}
+		fmt.Fprintf(diag, "← saved %d bytes to %s\n", len(result.Body), c.config.OutputFile)
+	} else if err := writeBody(stdout, result, c.config.Raw); err != nil {
+		return fmt.Errorf("failed to write response body: %w", err)
 	}
 
 	// Fail on HTTP error status codes when --fail is set
 	if c.config.FailStatus && result.StatusCode >= 400 {
-		return fmt.Errorf("request failed with HTTP status %d", result.StatusCode)
+		return &ExitError{Code: ExitHTTPStatus, Err: fmt.Errorf("request failed with HTTP status %d", result.StatusCode)}
 	}
 
 	return nil

@@ -64,8 +64,12 @@ type Config struct {
 	SessionNew     bool
 	SessionHeaders bool
 	FailStatus     bool
-	Timing         bool // print a timing breakdown
-	ShowVersion    bool // --version was given; no request is made
+	Timing         bool   // print a timing breakdown
+	Silent         bool   // suppress diagnostics on stderr (-s)
+	Include        bool   // write the status line and response headers to stdout (-i)
+	OutputFile     string // write the response body to this file instead of stdout (-o)
+	Raw            bool   // never pretty-print the body
+	ShowVersion    bool   // --version was given; no request is made
 }
 
 // headerList implements flag.Value to accumulate multiple -H flag values
@@ -128,6 +132,10 @@ type cliFlags struct {
 	sessionHeaders *bool
 	failStatus     *bool
 	timing         *bool
+	silent         *bool
+	include        *bool
+	output         *string
+	raw            *bool
 	version        *bool
 }
 
@@ -207,6 +215,12 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 
 	targetURL := positionals[0]
 
+	// Warnings are diagnostics: -s silences them.
+	warn := stderr
+	if *flags.silent {
+		warn = io.Discard
+	}
+
 	// Load environment variables
 	envLoader := env.NewLoader()
 
@@ -215,7 +229,7 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 	envFilePath := *flags.envFile
 	if envFilePath == "" {
 		if err := envLoader.LoadDefault(); err != nil {
-			fmt.Fprintf(stderr, "Warning: failed to load .env: %v\n", err)
+			fmt.Fprintf(warn, "Warning: failed to load .env: %v\n", err)
 		}
 	} else {
 		if err := envLoader.Load(envFilePath); err != nil {
@@ -244,7 +258,7 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 	var undefined variables.UndefinedSet
 	expandedURL := expander.ExpandReport(targetURL, undefined.Add)
 
-	parsedHeaders, err := parseHeaders(flags.headers, stderr)
+	parsedHeaders, err := parseHeaders(flags.headers, warn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse headers: %w", err)
 	}
@@ -252,7 +266,7 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 	expandedData := expander.ExpandReport(*flags.data, undefined.Add)
 
 	for _, name := range undefined.Names() {
-		fmt.Fprintf(stderr, "Warning: undefined variable: %s\n", name)
+		fmt.Fprintf(warn, "Warning: undefined variable: %s\n", name)
 	}
 
 	// Like curl, -d implies POST unless -X says otherwise, and the body gets
@@ -281,6 +295,10 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 		SessionHeaders: *flags.sessionHeaders,
 		FailStatus:     *flags.failStatus,
 		Timing:         *flags.timing,
+		Silent:         *flags.silent,
+		Include:        *flags.include,
+		OutputFile:     *flags.output,
+		Raw:            *flags.raw,
 	}, nil
 }
 
@@ -328,18 +346,28 @@ func newFlags(output io.Writer) *cliFlags {
 	fs.Usage = func() {}
 	f := &cliFlags{
 		fs:             fs,
+		silent:         new(bool),
+		include:        new(bool),
+		output:         new(string),
 		method:         fs.String("X", "", "HTTP method: "+strings.Join(Methods, ", ")+" (default GET, or POST when -d is given)"),
 		data:           fs.String("d", "", "Request body data. Sets Content-Type to application/json when the body is valid JSON, else application/x-www-form-urlencoded, unless -H gives one"),
 		timeout:        fs.Duration("timeout", 30*time.Second, "Request timeout (0 = none)"),
-		verbose:        fs.Bool("v", false, "Verbose output (show all headers without masking)"),
+		verbose:        fs.Bool("v", false, "Verbose: show secrets in headers unmasked and the timing breakdown"),
 		envFile:        fs.String("env-file", "", "Path to environment file; must exist (default: ./.env if it exists)"),
 		sessionName:    fs.String("session", "", "Session name for persistent cookies and headers (created on first use)"),
 		sessionNew:     fs.Bool("session-new", false, "Reset the session before use: discard its stored cookies and headers"),
 		sessionHeaders: fs.Bool("session-save-headers", false, "Save custom headers to session"),
 		failStatus:     fs.Bool("fail", false, "Exit with a non-zero status code if the HTTP response is 4xx or 5xx (like curl --fail)"),
+		raw:            fs.Bool("raw", false, "Never pretty-print the body (it is only pretty-printed when stdout is a terminal)"),
 		timing:         fs.Bool("timing", false, "Show a timing breakdown (DNS, connect, TLS, first byte, download, total); also shown with -v"),
 		version:        fs.Bool("version", false, "Print version information and exit"),
 	}
+	fs.BoolVar(f.silent, "s", false, "Silent: no request/response details, warnings or timing on stderr (errors are still shown)")
+	fs.BoolVar(f.silent, "silent", false, "Same as -s")
+	fs.BoolVar(f.include, "i", false, "Include the status line and response headers in stdout, before the body")
+	fs.BoolVar(f.include, "include", false, "Same as -i")
+	fs.StringVar(f.output, "o", "", "Write the response body to FILE (overwritten) instead of stdout")
+	fs.StringVar(f.output, "output", "", "Same as -o")
 	fs.Var(&f.headers, "H", "HTTP headers (format: 'Key: Value'), can be specified multiple times. A Host header sets the request's Host")
 	fs.Var(&f.vars, "var", "Variables (format: 'key=value'), can be specified multiple times")
 	return f
@@ -353,6 +381,19 @@ func printUsage(output io.Writer, fs *flag.FlagSet) {
 	fmt.Fprintf(output, "Options (may appear before or after the URL):\n")
 	fs.SetOutput(output)
 	fs.PrintDefaults()
+	fmt.Fprintf(output, "\nOutput:\n")
+	fmt.Fprintf(output, "  stdout carries only the response body (pretty-printed JSON only on a terminal,\n")
+	fmt.Fprintf(output, "  or with -i the status line and headers first). The request, response status and\n")
+	fmt.Fprintf(output, "  headers, warnings and timing go to stderr; -s silences them. Secret header values\n")
+	fmt.Fprintf(output, "  are masked unless -v is given.\n")
+	fmt.Fprintf(output, "\nExit codes:\n")
+	fmt.Fprintf(output, "  0   success\n")
+	fmt.Fprintf(output, "  1   other error\n")
+	fmt.Fprintf(output, "  2   invalid command-line usage\n")
+	fmt.Fprintf(output, "  3   connection, DNS or TLS failure\n")
+	fmt.Fprintf(output, "  4   timeout\n")
+	fmt.Fprintf(output, "  5   an --assert check failed\n")
+	fmt.Fprintf(output, "  22  HTTP status >= 400 with --fail (like curl)\n")
 	fmt.Fprintf(output, "\nExamples:\n")
 	fmt.Fprintf(output, "  # Simple GET request\n")
 	fmt.Fprintf(output, "  ilo-pana https://api.example.com/users\n\n")
@@ -369,7 +410,11 @@ func printUsage(output io.Writer, fs *flag.FlagSet) {
 	fmt.Fprintf(output, "  # Custom timeout\n")
 	fmt.Fprintf(output, "  ilo-pana -timeout 10s https://slow-api.example.com/endpoint\n\n")
 	fmt.Fprintf(output, "  # Fail on HTTP error status\n")
-	fmt.Fprintf(output, "  ilo-pana --fail https://api.example.com/endpoint\n")
+	fmt.Fprintf(output, "  ilo-pana --fail https://api.example.com/endpoint\n\n")
+	fmt.Fprintf(output, "  # Pipe the body into jq, keep the diagnostics out of the way\n")
+	fmt.Fprintf(output, "  ilo-pana -s https://api.example.com/users | jq '.[0].name'\n\n")
+	fmt.Fprintf(output, "  # Save the body to a file, with response headers on stdout\n")
+	fmt.Fprintf(output, "  ilo-pana -i -o out.json https://api.example.com/users\n")
 }
 
 // parseHeaders converts a slice of header strings into a map. Header names
