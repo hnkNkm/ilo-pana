@@ -126,7 +126,7 @@ func TestLoader_Load(t *testing.T) {
 	// Create a temporary .env file for testing
 	tmpDir := t.TempDir()
 	envFile := filepath.Join(tmpDir, ".env")
-	
+
 	content := `# Test environment file
 BASE_URL=https://api.example.com
 API_KEY=secret123
@@ -143,7 +143,7 @@ SINGLE_QUOTED='another value'
 # Inline comment test
 PORT=8080 # Default port
 `
-	
+
 	if err := os.WriteFile(envFile, []byte(content), 0644); err != nil {
 		t.Fatalf("Failed to create test .env file: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestLoader_LoadNonExistent(t *testing.T) {
 
 func TestLoader_Merge(t *testing.T) {
 	loader := NewLoader()
-	
+
 	// Set initial variables
 	loader.Merge(map[string]string{
 		"KEY1": "value1",
@@ -269,7 +269,7 @@ func TestIsValidEnvName(t *testing.T) {
 
 func TestLoadMultiple(t *testing.T) {
 	tmpDir := t.TempDir()
-	
+
 	// Create first env file
 	env1 := filepath.Join(tmpDir, ".env")
 	content1 := `KEY1=value1
@@ -290,7 +290,7 @@ KEY3=value3`
 
 	expected := map[string]string{
 		"KEY1": "value1",
-		"KEY2": "overridden",  // Should be overridden by second file
+		"KEY2": "overridden", // Should be overridden by second file
 		"KEY3": "value3",
 	}
 

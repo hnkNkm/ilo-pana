@@ -32,10 +32,10 @@ type SerializedCookie struct {
 type Options struct {
 	// Directory to store session files
 	Dir string
-	
+
 	// Whether to save headers automatically
 	SaveHeaders bool
-	
+
 	// Whether to create new session if not exists
 	CreateNew bool
 }

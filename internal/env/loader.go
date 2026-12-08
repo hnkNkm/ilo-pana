@@ -48,7 +48,7 @@ func (l *Loader) Load(filename string) error {
 	for scanner.Scan() {
 		lineNum++
 		line := scanner.Text()
-		
+
 		// Skip empty lines and comments
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -104,7 +104,7 @@ func (l *Loader) Merge(vars map[string]string) {
 func parseLine(line string) (string, string, error) {
 	// Handle export prefix (common in .env files)
 	line = strings.TrimPrefix(line, "export ")
-	
+
 	// Find the equals sign
 	equalIndex := strings.Index(line, "=")
 	if equalIndex == -1 {
@@ -134,14 +134,14 @@ func parseLine(line string) (string, string, error) {
 // processValue handles quoted values and escape sequences
 func processValue(value string) string {
 	value = strings.TrimSpace(value)
-	
+
 	// Check if value is quoted
 	isQuoted := false
 
 	// Handle quoted values
 	if len(value) >= 2 {
 		if (value[0] == '"' && value[len(value)-1] == '"') ||
-		   (value[0] == '\'' && value[len(value)-1] == '\'') {
+			(value[0] == '\'' && value[len(value)-1] == '\'') {
 			isQuoted = true
 			quoteChar := value[0]
 			// Remove quotes
@@ -195,7 +195,7 @@ func isValidEnvName(name string) bool {
 // LoadMultiple loads variables from multiple files in order
 func LoadMultiple(filenames ...string) (map[string]string, error) {
 	loader := NewLoader()
-	
+
 	for _, filename := range filenames {
 		if err := loader.Load(filename); err != nil {
 			// Skip if file doesn't exist
@@ -204,6 +204,6 @@ func LoadMultiple(filenames ...string) (map[string]string, error) {
 			}
 		}
 	}
-	
+
 	return loader.GetVariables(), nil
 }

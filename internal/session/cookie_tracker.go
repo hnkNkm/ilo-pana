@@ -24,18 +24,18 @@ func NewCookieTracker() *CookieTracker {
 func (ct *CookieTracker) TrackResponse(resp *http.Response) {
 	ct.mu.Lock()
 	defer ct.mu.Unlock()
-	
+
 	cookies := resp.Cookies()
 	if len(cookies) == 0 {
 		return
 	}
-	
+
 	// Get domain from request URL
 	domain := resp.Request.URL.Hostname()
 	if domain == "" {
 		return
 	}
-	
+
 	// Convert http.Cookie to SerializedCookie
 	for _, cookie := range cookies {
 		sc := &SerializedCookie{
@@ -47,17 +47,17 @@ func (ct *CookieTracker) TrackResponse(resp *http.Response) {
 			Secure:   cookie.Secure,
 			HttpOnly: cookie.HttpOnly,
 		}
-		
+
 		// Default domain to request domain if not set
 		if sc.Domain == "" {
 			sc.Domain = domain
 		}
-		
+
 		// Default path if not set
 		if sc.Path == "" {
 			sc.Path = "/"
 		}
-		
+
 		// Convert SameSite
 		switch cookie.SameSite {
 		case http.SameSiteStrictMode:
@@ -69,7 +69,7 @@ func (ct *CookieTracker) TrackResponse(resp *http.Response) {
 		default:
 			sc.SameSite = ""
 		}
-		
+
 		// Update or add cookie
 		ct.updateCookie(sc.Domain, sc)
 	}
@@ -78,7 +78,7 @@ func (ct *CookieTracker) TrackResponse(resp *http.Response) {
 // updateCookie updates or adds a cookie for a domain
 func (ct *CookieTracker) updateCookie(domain string, cookie *SerializedCookie) {
 	domainCookies := ct.cookies[domain]
-	
+
 	// Look for existing cookie with same name
 	for i, existing := range domainCookies {
 		if existing.Name == cookie.Name && existing.Path == cookie.Path {
@@ -87,7 +87,7 @@ func (ct *CookieTracker) updateCookie(domain string, cookie *SerializedCookie) {
 			return
 		}
 	}
-	
+
 	// Add new cookie
 	ct.cookies[domain] = append(domainCookies, cookie)
 }
@@ -96,7 +96,7 @@ func (ct *CookieTracker) updateCookie(domain string, cookie *SerializedCookie) {
 func (ct *CookieTracker) GetAllCookies() []*SerializedCookie {
 	ct.mu.RLock()
 	defer ct.mu.RUnlock()
-	
+
 	var all []*SerializedCookie
 	for _, domainCookies := range ct.cookies {
 		all = append(all, domainCookies...)
@@ -108,15 +108,15 @@ func (ct *CookieTracker) GetAllCookies() []*SerializedCookie {
 func (ct *CookieTracker) GetCookiesForURL(u *url.URL) []*SerializedCookie {
 	ct.mu.RLock()
 	defer ct.mu.RUnlock()
-	
+
 	domain := u.Hostname()
 	path := u.Path
 	if path == "" {
 		path = "/"
 	}
-	
+
 	var result []*SerializedCookie
-	
+
 	// Check cookies for this domain and parent domains
 	for cookieDomain, cookies := range ct.cookies {
 		if domainMatches(domain, cookieDomain) {
@@ -127,7 +127,7 @@ func (ct *CookieTracker) GetCookiesForURL(u *url.URL) []*SerializedCookie {
 			}
 		}
 	}
-	
+
 	return result
 }
 
@@ -137,14 +137,14 @@ func domainMatches(requestDomain, cookieDomain string) bool {
 	if requestDomain == cookieDomain {
 		return true
 	}
-	
+
 	// Subdomain match (cookie domain starts with .)
 	if len(cookieDomain) > 0 && cookieDomain[0] == '.' {
 		// .example.com matches foo.example.com
-		return requestDomain == cookieDomain[1:] || 
-			   hasSuffix(requestDomain, cookieDomain)
+		return requestDomain == cookieDomain[1:] ||
+			hasSuffix(requestDomain, cookieDomain)
 	}
-	
+
 	return false
 }
 
@@ -154,7 +154,7 @@ func pathMatches(requestPath, cookiePath string) bool {
 	if requestPath == cookiePath {
 		return true
 	}
-	
+
 	// Prefix match
 	if len(requestPath) > len(cookiePath) {
 		if requestPath[:len(cookiePath)] == cookiePath {
@@ -167,7 +167,7 @@ func pathMatches(requestPath, cookiePath string) bool {
 			}
 		}
 	}
-	
+
 	return false
 }
 

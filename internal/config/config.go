@@ -213,16 +213,16 @@ func newFlags(output io.Writer) *cliFlags {
 	fs := flag.NewFlagSet("ilo-pana", flag.ContinueOnError)
 	fs.SetOutput(output)
 	f := &cliFlags{
-		fs:          fs,
-		method:      fs.String("X", "GET", "HTTP method (GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS)"),
-		data:        fs.String("d", "", "Request body data"),
-		timeout:     fs.Duration("timeout", 30*time.Second, "Request timeout"),
-		verbose:     fs.Bool("v", false, "Verbose output (show all headers without masking)"),
-		envFile:     fs.String("env-file", "", "Path to environment file (default: ./.env if exists)"),
-		sessionName: fs.String("session", "", "Session name to use for cookies and headers"),
-		sessionNew:  fs.Bool("session-new", false, "Create new session (overwrites existing)"),
+		fs:             fs,
+		method:         fs.String("X", "GET", "HTTP method (GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS)"),
+		data:           fs.String("d", "", "Request body data"),
+		timeout:        fs.Duration("timeout", 30*time.Second, "Request timeout"),
+		verbose:        fs.Bool("v", false, "Verbose output (show all headers without masking)"),
+		envFile:        fs.String("env-file", "", "Path to environment file (default: ./.env if exists)"),
+		sessionName:    fs.String("session", "", "Session name to use for cookies and headers"),
+		sessionNew:     fs.Bool("session-new", false, "Create new session (overwrites existing)"),
 		sessionHeaders: fs.Bool("session-save-headers", false, "Save custom headers to session"),
-		failStatus:  fs.Bool("fail", false, "Exit with a non-zero status code if the HTTP response is 4xx or 5xx (like curl --fail)"),
+		failStatus:     fs.Bool("fail", false, "Exit with a non-zero status code if the HTTP response is 4xx or 5xx (like curl --fail)"),
 	}
 	fs.Var(&f.headers, "H", "HTTP headers (format: 'Key: Value'), can be specified multiple times")
 	fs.Var(&f.vars, "var", "Variables (format: 'key=value'), can be specified multiple times")

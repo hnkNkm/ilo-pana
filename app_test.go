@@ -30,8 +30,8 @@ func TestExecuteRequest(t *testing.T) {
 
 	t.Run("basic_get", func(t *testing.T) {
 		result, err := app.ExecuteRequest(service.RequestParams{
-			Method: "get",
-			URL:    server.URL + "/json",
+			Method:    "get",
+			URL:       server.URL + "/json",
 			TimeoutMs: 5000,
 		})
 		if err != nil {
@@ -47,9 +47,9 @@ func TestExecuteRequest(t *testing.T) {
 
 	t.Run("variable_expansion", func(t *testing.T) {
 		result, err := app.ExecuteRequest(service.RequestParams{
-			Method: "GET",
-			URL:    "{{BASE}}/users/{{ID}}",
-			Headers: map[string]string{"X-Token": "token-{{TOKEN}}"},
+			Method:    "GET",
+			URL:       "{{BASE}}/users/{{ID}}",
+			Headers:   map[string]string{"X-Token": "token-{{TOKEN}}"},
 			TimeoutMs: 5000,
 			Variables: map[string]string{
 				"BASE":  server.URL,
@@ -140,8 +140,8 @@ func TestExecuteRequest(t *testing.T) {
 
 	t.Run("invalid_url", func(t *testing.T) {
 		_, err := app.ExecuteRequest(service.RequestParams{
-			Method: "GET",
-			URL:    "not-a-url",
+			Method:    "GET",
+			URL:       "not-a-url",
 			TimeoutMs: 5000,
 		})
 		if err == nil {
@@ -152,8 +152,8 @@ func TestExecuteRequest(t *testing.T) {
 	t.Run("timeout_clamped_to_max", func(t *testing.T) {
 		// TimeoutMs above the 5-minute cap should be accepted (clamped server-side)
 		result, err := app.ExecuteRequest(service.RequestParams{
-			Method: "GET",
-			URL:    server.URL,
+			Method:    "GET",
+			URL:       server.URL,
 			TimeoutMs: 999999999,
 		})
 		if err != nil {

@@ -25,7 +25,7 @@ var SensitiveHeaders = map[string]bool{
 type ResponseData struct {
 	StatusCode int               `json:"statusCode"`
 	Status     string            `json:"status"`
-	Headers    map[string]string  `json:"headers"`
+	Headers    map[string]string `json:"headers"`
 	Body       string            `json:"body"`
 	ElapsedMs  int64             `json:"elapsedMs"`
 	Warning    string            `json:"warning,omitempty"`
@@ -68,23 +68,23 @@ func (h *Handler) ProcessToStruct(resp *http.Response, elapsed time.Duration) (*
 		// Response exceeds size limit
 		actualSize := len(respBody)
 		contentType := resp.Header.Get("Content-Type")
-		
+
 		if strings.Contains(contentType, "application/json") {
 			// For JSON, don't show truncated content as it would be invalid
 			bodyStr = fmt.Sprintf(
 				"{\n"+
-				"  \"error\": \"RESPONSE_TOO_LARGE\",\n"+
-				"  \"message\": \"Response size exceeds %d MB limit\",\n"+
-				"  \"actual_size_bytes\": %d,\n"+
-				"  \"limit_bytes\": %d,\n"+
-				"  \"suggestion\": \"Consider using pagination or filtering on the API side\"\n"+
-				"}",
+					"  \"error\": \"RESPONSE_TOO_LARGE\",\n"+
+					"  \"message\": \"Response size exceeds %d MB limit\",\n"+
+					"  \"actual_size_bytes\": %d,\n"+
+					"  \"limit_bytes\": %d,\n"+
+					"  \"suggestion\": \"Consider using pagination or filtering on the API side\"\n"+
+					"}",
 				MaxResponseSize/(1024*1024), actualSize, MaxResponseSize)
 		} else {
 			// For non-JSON, show truncated content with clear markers
 			bodyStr = fmt.Sprintf(
 				"[TRUNCATED RESPONSE - showing first %d MB of %d bytes total]\n\n%s\n\n[... %d bytes truncated ...]",
-				MaxResponseSize/(1024*1024), 
+				MaxResponseSize/(1024*1024),
 				actualSize,
 				string(respBody[:MaxResponseSize]),
 				actualSize-MaxResponseSize)

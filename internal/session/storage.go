@@ -43,7 +43,7 @@ func defaultSessionDir() string {
 // Load loads a session from file
 func (fs *FileStorage) Load(name string) (*Session, error) {
 	filename := fs.sessionPath(name)
-	
+
 	file, err := os.Open(filename)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -52,13 +52,13 @@ func (fs *FileStorage) Load(name string) (*Session, error) {
 		return nil, fmt.Errorf("failed to open session file: %w", err)
 	}
 	defer file.Close()
-	
+
 	var session Session
 	decoder := json.NewDecoder(file)
 	if err := decoder.Decode(&session); err != nil {
 		return nil, fmt.Errorf("failed to decode session: %w", err)
 	}
-	
+
 	return &session, nil
 }
 
@@ -68,50 +68,50 @@ func (fs *FileStorage) Save(name string, session *Session) error {
 	if err := fs.ensureDir(); err != nil {
 		return err
 	}
-	
+
 	filename := fs.sessionPath(name)
-	
+
 	// Write to temporary file first
 	tmpFile := filename + ".tmp"
 	file, err := os.OpenFile(tmpFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return fmt.Errorf("failed to create session file: %w", err)
 	}
-	
+
 	encoder := json.NewEncoder(file)
 	encoder.SetIndent("", "  ")
-	
+
 	if err := encoder.Encode(session); err != nil {
 		file.Close()
 		os.Remove(tmpFile)
 		return fmt.Errorf("failed to encode session: %w", err)
 	}
-	
+
 	if err := file.Close(); err != nil {
 		os.Remove(tmpFile)
 		return fmt.Errorf("failed to close session file: %w", err)
 	}
-	
+
 	// Atomic rename
 	if err := os.Rename(tmpFile, filename); err != nil {
 		os.Remove(tmpFile)
 		return fmt.Errorf("failed to save session file: %w", err)
 	}
-	
+
 	return nil
 }
 
 // Delete removes a session file
 func (fs *FileStorage) Delete(name string) error {
 	filename := fs.sessionPath(name)
-	
+
 	if err := os.Remove(filename); err != nil {
 		if os.IsNotExist(err) {
 			return fmt.Errorf("session %q not found", name)
 		}
 		return fmt.Errorf("failed to delete session: %w", err)
 	}
-	
+
 	return nil
 }
 
@@ -121,25 +121,25 @@ func (fs *FileStorage) List() ([]string, error) {
 	if err := fs.ensureDir(); err != nil {
 		return nil, err
 	}
-	
+
 	entries, err := os.ReadDir(fs.dir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list sessions: %w", err)
 	}
-	
+
 	var sessions []string
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
-		
+
 		name := entry.Name()
 		if strings.HasSuffix(name, ".json") {
 			sessionName := strings.TrimSuffix(name, ".json")
 			sessions = append(sessions, sessionName)
 		}
 	}
-	
+
 	return sessions, nil
 }
 
@@ -182,12 +182,12 @@ func IsNotExist(err error) bool {
 	if err == nil {
 		return false
 	}
-	
+
 	// Check if it's an os.IsNotExist error
 	if os.IsNotExist(err) {
 		return true
 	}
-	
+
 	// Check if error message contains "not found"
 	return strings.Contains(err.Error(), "not found")
 }
@@ -197,22 +197,22 @@ func ShowSession(w io.Writer, session *Session, verbose bool) {
 	fmt.Fprintf(w, "Session: %s\n", session.Name)
 	fmt.Fprintf(w, "Created: %s\n", session.Created.Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(w, "Updated: %s\n", session.Updated.Format("2006-01-02 15:04:05"))
-	
+
 	if len(session.Cookies) > 0 {
 		fmt.Fprintf(w, "\nCookies (%d):\n", len(session.Cookies))
 		for _, cookie := range session.Cookies {
 			if verbose {
-				fmt.Fprintf(w, "  %s=%s (Domain: %s, Path: %s)\n", 
+				fmt.Fprintf(w, "  %s=%s (Domain: %s, Path: %s)\n",
 					cookie.Name, cookie.Value, cookie.Domain, cookie.Path)
 			} else {
 				// Mask cookie values for security
 				maskedValue := maskValue(cookie.Value)
-				fmt.Fprintf(w, "  %s=%s (Domain: %s)\n", 
+				fmt.Fprintf(w, "  %s=%s (Domain: %s)\n",
 					cookie.Name, maskedValue, cookie.Domain)
 			}
 		}
 	}
-	
+
 	if len(session.Headers) > 0 {
 		fmt.Fprintf(w, "\nHeaders (%d):\n", len(session.Headers))
 		for key, value := range session.Headers {
@@ -223,7 +223,7 @@ func ShowSession(w io.Writer, session *Session, verbose bool) {
 			}
 		}
 	}
-	
+
 	if len(session.Variables) > 0 {
 		fmt.Fprintf(w, "\nVariables (%d):\n", len(session.Variables))
 		for key, value := range session.Variables {
@@ -254,7 +254,7 @@ func isSensitiveHeader(key string) bool {
 		"x-access-token",
 		"x-secret-key",
 	}
-	
+
 	for _, sensitive := range sensitiveHeaders {
 		if strings.Contains(lower, sensitive) {
 			return true
@@ -273,7 +273,7 @@ func isSensitiveVariable(key string) bool {
 		"key",
 		"credential",
 	}
-	
+
 	for _, sensitive := range sensitiveVars {
 		if strings.Contains(lower, sensitive) {
 			return true

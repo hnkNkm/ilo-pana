@@ -5,7 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	
+
 	"ilo-pana/internal/session"
 )
 
@@ -15,7 +15,7 @@ func SessionCommand(args []string) {
 		sessionHelp()
 		return
 	}
-	
+
 	switch args[0] {
 	case "list":
 		sessionList(args[1:])
@@ -48,19 +48,19 @@ func sessionHelp() {
 func sessionList(args []string) {
 	fs := flag.NewFlagSet("session list", flag.ExitOnError)
 	fs.Parse(args)
-	
+
 	storage := session.NewFileStorage("")
 	sessions, err := storage.List()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error listing sessions: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	if len(sessions) == 0 {
 		fmt.Println("No sessions found")
 		return
 	}
-	
+
 	fmt.Println("Available sessions:")
 	for _, name := range sessions {
 		// Load session to get basic info
@@ -69,10 +69,10 @@ func sessionList(args []string) {
 			fmt.Printf("  %s (error loading)\n", name)
 			continue
 		}
-		
+
 		cookieCount := len(sess.Cookies)
 		headerCount := len(sess.Headers)
-		fmt.Printf("  %s (cookies: %d, headers: %d, updated: %s)\n", 
+		fmt.Printf("  %s (cookies: %d, headers: %d, updated: %s)\n",
 			name, cookieCount, headerCount, sess.Updated.Format("2006-01-02 15:04"))
 	}
 }
@@ -82,23 +82,23 @@ func sessionShow(args []string) {
 	verbose := fs.Bool("v", false, "Show full details (unmask values)")
 	verboseLong := fs.Bool("verbose", false, "Show full details (unmask values)")
 	fs.Parse(args)
-	
+
 	if fs.NArg() < 1 {
 		fmt.Fprintf(os.Stderr, "Error: session name required\n")
 		fmt.Fprintf(os.Stderr, "Usage: ilo-pana session show <name>\n")
 		os.Exit(1)
 	}
-	
+
 	name := fs.Arg(0)
 	isVerbose := *verbose || *verboseLong
-	
+
 	storage := session.NewFileStorage("")
 	sess, err := storage.Load(name)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error loading session %q: %v\n", name, err)
 		os.Exit(1)
 	}
-	
+
 	session.ShowSession(os.Stdout, sess, isVerbose)
 }
 

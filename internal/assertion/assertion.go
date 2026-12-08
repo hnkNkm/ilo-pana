@@ -15,7 +15,7 @@ type Kind string
 
 const (
 	KindStatusEquals     Kind = "status_equals"
-	KindStatusRange      Kind = "status_range"     // e.g. "200-299" or "2xx"
+	KindStatusRange      Kind = "status_range" // e.g. "200-299" or "2xx"
 	KindBodyContains     Kind = "body_contains"
 	KindBodyNotContains  Kind = "body_not_contains"
 	KindJSONPathExists   Kind = "json_path_exists"

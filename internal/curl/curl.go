@@ -50,7 +50,7 @@ func Generate(req Request) (string, error) {
 }
 
 // quote wraps s in single quotes, escaping embedded single quotes the way
-// POSIX shells expect ("'\''").
+// POSIX shells expect ("'\”").
 func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

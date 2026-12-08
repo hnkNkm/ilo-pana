@@ -95,11 +95,11 @@ func TestAtomicWriteAndFileModes(t *testing.T) {
 
 func TestSanitizeName(t *testing.T) {
 	cases := map[string]string{
-		"plain":     "plain",
-		"a/b:c":     "a_b_c",
-		"a..b":      "a_b",
-		`we"ird*?`:  "we_ird__",
-		"~tilde":    "_tilde",
+		"plain":    "plain",
+		"a/b:c":    "a_b_c",
+		"a..b":     "a_b",
+		`we"ird*?`: "we_ird__",
+		"~tilde":   "_tilde",
 	}
 	for in, want := range cases {
 		if got := SanitizeName(in); got != want {

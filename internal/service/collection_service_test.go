@@ -17,8 +17,8 @@ func (f *failingCollectionStorage) Load(name string) (*collection.Collection, er
 	return nil, f.err
 }
 func (f *failingCollectionStorage) Save(c *collection.Collection) error { return f.err }
-func (f *failingCollectionStorage) Delete(name string) error           { return f.err }
-func (f *failingCollectionStorage) List() ([]string, error)            { return nil, f.err }
+func (f *failingCollectionStorage) Delete(name string) error            { return f.err }
+func (f *failingCollectionStorage) List() ([]string, error)             { return nil, f.err }
 
 func newCollectionService(t *testing.T, now Clock) *CollectionService {
 	t.Helper()

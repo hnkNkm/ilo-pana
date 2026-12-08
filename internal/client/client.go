@@ -27,24 +27,24 @@ func New(cfg *config.Config) (*Client, error) {
 		},
 		config: cfg,
 	}
-	
+
 	// Initialize session if specified
 	if cfg.SessionName != "" {
 		opts := &session.Options{
 			CreateNew:   cfg.SessionNew,
 			SaveHeaders: cfg.SessionHeaders,
 		}
-		
+
 		mgr, err := session.NewManager(cfg.SessionName, opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize session: %w", err)
 		}
-		
+
 		client.session = mgr
 		// Set cookie jar in HTTP client
 		client.httpClient.Jar = mgr.GetCookieJar()
 	}
-	
+
 	return client, nil
 }
 

@@ -25,7 +25,7 @@ func main() {
 			return
 		}
 	}
-	
+
 	// Parse command-line flags and configuration
 	cfg, err := config.ParseWith(os.Args[1:], os.Stderr)
 	if err != nil {
@@ -45,7 +45,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-	
+
 	if err := httpClient.Execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
