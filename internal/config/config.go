@@ -81,7 +81,6 @@ type Config struct {
 	FormFields     []FormField // used when BodyFormat is multipart or urlencoded
 	Timeout        time.Duration
 	Verbose        bool
-	Variables      map[string]string
 	SessionName    string
 	SessionDir     string // session directory override; "" = ~/.ilo-pana/sessions
 	SessionNew     bool
@@ -406,7 +405,6 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 		Assertions:     rules,
 		Captures:       captureRules,
 		Verbose:        *flags.verbose,
-		Variables:      allVars,
 		SessionName:    *flags.sessionName,
 		SessionDir:     *flags.sessionDir,
 		SessionNew:     *flags.sessionNew,

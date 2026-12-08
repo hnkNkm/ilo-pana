@@ -230,7 +230,6 @@ func (e *RequestExecutor) Execute(ctx context.Context, params RequestParams) (*r
 		SessionDir:     e.SessionDir,
 		SessionNew:     params.SessionNew,
 		SessionHeaders: false,
-		Variables:      params.Variables,
 		Transport: config.TransportOptions{
 			Insecure:     params.Insecure,
 			NoFollow:     params.NoFollow,
