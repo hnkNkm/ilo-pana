@@ -32,7 +32,7 @@ describe('dirty tracking and working draft', () => {
 
 	it('applying a draft then marking clean ignores normalisation differences', () => {
 		const r = new RequestState();
-		r.apply(draft({ headers: [{ key: '', value: 'blank row' }] }));
+		r.apply(draft({ headers: [{ key: '', value: 'blank row', enabled: true }] }));
 		r.markClean();
 		expect(r.isDirty).toBe(false);
 	});
@@ -246,5 +246,85 @@ describe('toRequestInput', () => {
 		const input = r.toRequestInput();
 		expect(input.body).toBe('{"q":1}');
 		expect(input.headers).toEqual({ Authorization: 'Bearer tok' });
+	});
+});
+
+describe('disabled rows', () => {
+	it('are kept in the draft but neither sent nor counted', () => {
+		const r = new RequestState();
+		r.headers = [
+			{ id: '1', key: 'X-On', value: '1', enabled: true },
+			{ id: '2', key: 'X-Off', value: '2', enabled: false },
+		];
+		r.variables = [
+			{ id: '3', key: 'ON', value: '1', enabled: true },
+			{ id: '4', key: 'OFF', value: '2', enabled: false },
+		];
+		const input = r.toRequestInput();
+		expect(input.headers).toEqual({ 'X-On': '1' });
+		expect(input.variables).toEqual({ ON: '1' });
+		expect([r.headerCount, r.variableCount]).toEqual([1, 1]);
+		expect(r.snapshot().headers.map((h) => [h.key, h.enabled])).toEqual([['X-On', true], ['X-Off', false]]);
+		const other = new RequestState();
+		other.apply(r.snapshot());
+		expect(other.headers.map((h) => h.enabled)).toEqual([true, false]);
+		expect(other.variables.map((v) => v.enabled)).toEqual([true, false]);
+	});
+
+	it('toggling a row makes the request dirty', () => {
+		const r = new RequestState();
+		expect(r.isDirty).toBe(false);
+		r.headers[0].enabled = false;
+		expect(r.isDirty).toBe(true);
+	});
+});
+
+describe('body type', () => {
+	it('switching the type keeps Content-Type in step', () => {
+		const r = new RequestState();
+		expect(r.bodyKind).toBe('json');
+		r.setBodyKind('xml');
+		expect(r.bodyKind).toBe('xml');
+		expect(r.headers.map((h) => [h.key, h.value])).toEqual([['Content-Type', 'application/xml']]);
+		r.setBodyKind('multipart');
+		expect(r.bodyFormat).toBe('form-data');
+		expect(r.headers).toEqual([]);
+		r.setBodyKind('json');
+		expect(r.bodyFormat).toBe('raw');
+		expect(r.headers.map((h) => h.value)).toEqual(['application/json']);
+		expect(r.contentTypeNotice).toBeNull();
+	});
+
+	it('never overwrites a Content-Type the user wrote, and offers to apply the new one', () => {
+		const r = new RequestState();
+		r.headers = [{ id: '1', key: 'Content-Type', value: 'application/vnd.api+json', enabled: true }];
+		r.setBodyKind('xml');
+		expect(r.headers[0].value).toBe('application/vnd.api+json');
+		expect(r.contentTypeNotice?.wanted).toBe('application/xml');
+		r.applyContentType('application/xml');
+		expect(r.headers[0].value).toBe('application/xml');
+		expect(r.contentTypeNotice).toBeNull();
+	});
+
+	it('None sends no body even if the text area still holds one, and the text comes back with a raw type', () => {
+		const r = new RequestState();
+		r.method = 'POST';
+		r.body = '{"a":1}';
+		r.setBodyKind('none');
+		expect(r.toRequestInput()).toMatchObject({ body: '', bodyFormat: 'raw' });
+		expect(r.headers).toEqual([]);
+		r.setBodyKind('json');
+		expect(r.toRequestInput().body).toBe('{"a":1}');
+	});
+
+	it('keeps the raw type across a form, and the type is part of the draft', () => {
+		const r = new RequestState();
+		r.setBodyKind('html');
+		r.setBodyKind('urlencoded');
+		r.setBodyKind('html');
+		expect(r.rawType).toBe('html');
+		const other = new RequestState();
+		other.apply(r.snapshot());
+		expect(other.bodyKind).toBe('html');
 	});
 });

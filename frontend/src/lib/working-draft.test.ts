@@ -46,8 +46,8 @@ describe('working draft persistence', () => {
 			s,
 			draft({
 				headers: [
-					{ key: 'Authorization', value: 'Bearer secret' },
-					{ key: 'Accept', value: 'a' },
+					{ key: 'Authorization', value: 'Bearer secret', enabled: true },
+					{ key: 'Accept', value: 'a', enabled: true },
 				],
 				auth: { type: 'basic', username: 'al' },
 			}),
@@ -56,8 +56,8 @@ describe('working draft persistence', () => {
 		const raw = s.getItem(WORKING_DRAFT_KEY)!;
 		expect(raw).not.toContain('secret');
 		expect(loadWorkingDraft(s)?.draft.headers).toEqual([
-			{ key: 'Authorization', value: '' },
-			{ key: 'Accept', value: 'a' },
+			{ key: 'Authorization', value: '', enabled: true },
+			{ key: 'Accept', value: 'a', enabled: true },
 		]);
 	});
 

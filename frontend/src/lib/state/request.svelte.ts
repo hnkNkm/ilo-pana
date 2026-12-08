@@ -4,6 +4,15 @@
 
 import type { SendRequestInput } from '../app-client';
 import {
+	formatToKind,
+	kindToFormat,
+	setContentType,
+	syncContentType,
+	syncNotice,
+	type BodyKind,
+	type RawType,
+} from '../body-types';
+import {
 	DRAFT_VERSION,
 	authSecretMissing,
 	type DraftAuthType,
@@ -53,6 +62,10 @@ export class RequestState {
 	bodyFormat = $state<DraftBodyFormat>('raw');
 	formFields = $state<FormFieldRow[]>([]);
 	headers = $state<KeyValueRow[]>([newKeyValueRow('Content-Type', 'application/json')]);
+	/** Set when changing the body type kept a Content-Type the user wrote; the editor offers to apply `wanted`. */
+	contentTypeNotice = $state<{ message: string; wanted: string } | null>(null);
+	/** What a raw body is; 'none' sends no body. Forms keep it so switching back finds the text again. */
+	rawType = $state<RawType>('json');
 	queryParams = $state<ParamRow[]>([]);
 	variables = $state<KeyValueRow[]>([]);
 	/** Bound to a number input, so it can be null/out of range while typing; see effectiveTimeout. */
@@ -77,15 +90,19 @@ export class RequestState {
 
 	effectiveTimeout = $derived(clampTimeoutSec(this.timeoutSec));
 	effectiveMaxRedirects = $derived(clampMaxRedirects(this.maxRedirects));
+	/** The body type shown in the selector. */
+	bodyKind = $derived(formatToKind(this.bodyFormat, this.rawType));
+	/** The raw body that counts: "None" has none, whatever the text area still holds. */
+	effectiveBody = $derived(this.bodyFormat === 'raw' && this.rawType === 'none' ? '' : this.body);
 	/** What is actually sent: HEAD never carries a body. */
 	sentPayload = $derived(
-		requestPayload(this.method, { body: this.body, bodyFormat: this.bodyFormat, formFields: this.formFields })
+		requestPayload(this.method, { body: this.effectiveBody, bodyFormat: this.bodyFormat, formFields: this.formFields })
 	);
 	blockedReason = $derived(
-		sendBlockedReason(this.method, { body: this.body, bodyFormat: this.bodyFormat, formFields: this.formFields })
+		sendBlockedReason(this.method, { body: this.effectiveBody, bodyFormat: this.bodyFormat, formFields: this.formFields })
 	);
 	bodyWarn = $derived(
-		bodyWarning(this.method, { body: this.body, bodyFormat: this.bodyFormat, formFields: this.formFields })
+		bodyWarning(this.method, { body: this.effectiveBody, bodyFormat: this.bodyFormat, formFields: this.formFields })
 	);
 	authNeedsReentry = $derived(
 		this.authRestoredType !== null &&
@@ -172,9 +189,10 @@ export class RequestState {
 			version: DRAFT_VERSION,
 			method: this.method,
 			url: this.url,
-			headers: this.headers.filter((h) => h.key?.trim()).map((h) => ({ key: h.key, value: h.value })),
+			headers: this.headers.filter((h) => h.key?.trim()).map((h) => ({ key: h.key, value: h.value, enabled: h.enabled !== false })),
 			body: this.body,
 			bodyFormat: this.bodyFormat,
+			rawType: this.rawType,
 			formFields: this.formFields.map((f) => ({
 				key: f.key,
 				value: f.value,
@@ -183,7 +201,7 @@ export class RequestState {
 				contentType: f.contentType,
 				hasFile: f.type === 'file',
 			})),
-			variables: this.variables.filter((v) => v.key?.trim()).map((v) => ({ key: v.key, value: v.value })),
+			variables: this.variables.filter((v) => v.key?.trim()).map((v) => ({ key: v.key, value: v.value, enabled: v.enabled !== false })),
 			timeoutSec: this.effectiveTimeout,
 			sessionName: this.sessionName,
 			auth: { type: this.authType, username: this.authType === 'basic' ? this.authUsername : '' },
@@ -204,6 +222,7 @@ export class RequestState {
 		this.queryParams = ensureRowIds(parseQueryParams(draft.url));
 		this.body = draft.body;
 		this.bodyFormat = draft.bodyFormat;
+		this.rawType = draft.rawType;
 		this.formFields = draft.formFields.map((f) => ({
 			id: newRowId(),
 			key: f.key,
@@ -214,8 +233,8 @@ export class RequestState {
 			fileReady: false,
 			contentType: f.contentType,
 		}));
-		this.headers = draft.headers.map((h) => ({ id: newRowId(), key: h.key, value: h.value }));
-		this.variables = draft.variables.map((v) => ({ id: newRowId(), key: v.key, value: v.value }));
+		this.headers = draft.headers.map((h) => ({ id: newRowId(), key: h.key, value: h.value, enabled: h.enabled }));
+		this.variables = draft.variables.map((v) => ({ id: newRowId(), key: v.key, value: v.value, enabled: v.enabled }));
 		this.timeoutSec = draft.timeoutSec;
 		this.sessionName = draft.sessionName;
 		this.insecure = draft.transport.insecure;
@@ -237,6 +256,28 @@ export class RequestState {
 			target: a.target,
 			expected: a.expected,
 		}));
+	}
+
+	// ---- Body type -----------------------------------------------------------
+
+	/** Switches the body type and keeps the Content-Type header in step, without overwriting one the user set. */
+	setBodyKind(kind: BodyKind) {
+		const from = this.bodyKind;
+		this.contentTypeNotice = null;
+		if (kind === from) return;
+		const next = kindToFormat(kind, this.rawType);
+		this.bodyFormat = next.bodyFormat;
+		this.rawType = next.rawType;
+		const result = syncContentType(this.headers, from, kind, (key, value) => newKeyValueRow(key, value));
+		this.headers = result.headers;
+		const message = syncNotice(result, kind);
+		if (message && result.wanted) this.contentTypeNotice = { message, wanted: result.wanted };
+	}
+
+	/** Sets the Content-Type header (the user accepted the suggestion). */
+	applyContentType(value: string) {
+		this.headers = setContentType(this.headers, value, (key, v) => newKeyValueRow(key, v));
+		this.contentTypeNotice = null;
 	}
 
 	// ---- Dirty tracking ------------------------------------------------------
@@ -269,7 +310,7 @@ export class RequestState {
 			sessionName: this.sessionName,
 			sessionNew: this.sessionNew,
 			variables: Object.fromEntries(
-				this.variables.filter((v) => v.key?.trim()).map((v) => [v.key.trim(), v.value ?? ''])
+				this.variables.filter((v) => v.key?.trim() && v.enabled !== false).map((v) => [v.key.trim(), v.value ?? ''])
 			),
 			environment: this.environment,
 			insecure: this.insecure,

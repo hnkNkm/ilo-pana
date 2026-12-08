@@ -18,26 +18,31 @@
 //   - Collections: headers are kept as-is because saving them is
 //     intentional.
 
+import { inferRawType, type RawType } from './body-types';
 import { clampMaxRedirects, clampTimeoutSec, MAX_REDIRECTS_DEFAULT } from './request-rules';
 import { isSensitiveHeader } from './sensitive-headers';
 
-// Version 2 added `auth`, version 3 the transport options. Older entries load
-// with auth = none and default transport options; deserializeDraft always
-// returns the current version.
+// Version 2 added `auth`, version 3 the transport options, version 4 the
+// enabled flag of headers and variables and the raw body type. Older entries
+// load with defaults (the raw type is inferred from Content-Type and body);
+// deserializeDraft always returns the current version.
 // `sessionNew` is deliberately not part of a draft: "new session" resets the
 // stored session, so it must never be replayed from history or collections.
-export const DRAFT_VERSION = 3;
+export const DRAFT_VERSION = 4;
 
 export type DraftBodyFormat = 'raw' | 'form-data' | 'urlencoded';
 
 export interface DraftHeader {
 	key: string;
 	value: string;
+	/** Disabled rows are kept but not sent. */
+	enabled: boolean;
 }
 
 export interface DraftVariable {
 	key: string;
 	value: string;
+	enabled: boolean;
 }
 
 export interface DraftFormField {
@@ -80,6 +85,8 @@ export interface RequestDraft {
 	headers: DraftHeader[];
 	body: string;
 	bodyFormat: DraftBodyFormat;
+	/** What a raw body is (JSON, text, ...), or 'none' for no body; only used while bodyFormat is 'raw'. */
+	rawType: RawType;
 	formFields: DraftFormField[];
 	variables: DraftVariable[];
 	timeoutSec: number;
@@ -93,7 +100,7 @@ export interface RequestDraft {
 
 /** Returns a copy of headers with sensitive values blanked out. */
 export function maskSensitiveHeaders(headers: DraftHeader[]): DraftHeader[] {
-	return headers.map((h) => (isSensitiveHeader(h.key) ? { key: h.key, value: '' } : h));
+	return headers.map((h) => (isSensitiveHeader(h.key) ? { ...h, value: '' } : h));
 }
 
 /** Verified TLS, redirects followed up to the default limit. */
@@ -110,6 +117,7 @@ export function emptyDraft(): RequestDraft {
 		headers: [],
 		body: '',
 		bodyFormat: 'raw',
+		rawType: 'json',
 		formFields: [],
 		variables: [],
 		timeoutSec: 30,
@@ -174,7 +182,7 @@ export function draftFromUnknown(data: unknown): RequestDraft | null {
 			.filter((h) => typeof h === 'object' && h !== null)
 			.map((h) => {
 				const row = h as Record<string, unknown>;
-				return { key: typeof row.key === 'string' ? row.key : '', value: typeof row.value === 'string' ? row.value : '' };
+				return { key: typeof row.key === 'string' ? row.key : '', value: typeof row.value === 'string' ? row.value : '', enabled: row.enabled !== false };
 			});
 	}
 	if (Array.isArray(src.formFields)) {
@@ -197,7 +205,7 @@ export function draftFromUnknown(data: unknown): RequestDraft | null {
 			.filter((v) => typeof v === 'object' && v !== null)
 			.map((v) => {
 				const row = v as Record<string, unknown>;
-				return { key: typeof row.key === 'string' ? row.key : '', value: typeof row.value === 'string' ? row.value : '' };
+				return { key: typeof row.key === 'string' ? row.key : '', value: typeof row.value === 'string' ? row.value : '', enabled: row.enabled !== false };
 			});
 	}
 	if (Array.isArray(src.assertions)) {
@@ -213,7 +221,12 @@ export function draftFromUnknown(data: unknown): RequestDraft | null {
 				};
 			});
 	}
+	draft.rawType = isRawType(src.rawType) ? src.rawType : inferRawType(draft.headers, draft.body);
 	return draft;
+}
+
+function isRawType(v: unknown): v is RawType {
+	return v === 'none' || v === 'json' || v === 'text' || v === 'xml' || v === 'html';
 }
 
 /** Shape of a collection entry (matches Go collection.SavedRequest). */
@@ -222,8 +235,11 @@ export interface SavedRequestLike {
 	method: string;
 	url: string;
 	headers?: Record<string, string>;
+	/** Header rows switched off in the editor: kept, not sent. */
+	disabledHeaders?: Record<string, string>;
 	body?: string;
 	variables?: Record<string, string>;
+	disabledVariables?: Record<string, string>;
 	/** "multipart" or "urlencoded"; absent for a raw body. */
 	bodyFormat?: string;
 	formFields?: Array<{ key: string; value?: string; type?: string; fileName?: string; contentType?: string }>;
@@ -245,10 +261,16 @@ export function fromSavedRequest(req: SavedRequestLike): RequestDraft {
 	draft.url = req.url;
 	draft.body = req.body ?? '';
 	if (req.headers) {
-		draft.headers = Object.entries(req.headers).map(([key, value]) => ({ key, value }));
+		draft.headers = Object.entries(req.headers).map(([key, value]) => ({ key, value, enabled: true }));
+	}
+	if (req.disabledHeaders) {
+		draft.headers.push(...Object.entries(req.disabledHeaders).map(([key, value]) => ({ key, value, enabled: false })));
 	}
 	if (req.variables) {
-		draft.variables = Object.entries(req.variables).map(([key, value]) => ({ key, value }));
+		draft.variables = Object.entries(req.variables).map(([key, value]) => ({ key, value, enabled: true }));
+	}
+	if (req.disabledVariables) {
+		draft.variables.push(...Object.entries(req.disabledVariables).map(([key, value]) => ({ key, value, enabled: false })));
 	}
 	if (req.bodyFormat === 'multipart' || req.bodyFormat === 'urlencoded') {
 		draft.bodyFormat = req.bodyFormat === 'multipart' ? 'form-data' : 'urlencoded';
@@ -282,6 +304,7 @@ export function fromSavedRequest(req: SavedRequestLike): RequestDraft {
 	if (req.auth && (req.auth.type === 'basic' || req.auth.type === 'bearer')) {
 		draft.auth = { type: req.auth.type, username: req.auth.type === 'basic' ? (req.auth.username ?? '') : '' };
 	}
+	draft.rawType = inferRawType(draft.headers, draft.body);
 	return draft;
 }
 
@@ -318,27 +341,35 @@ export function fromCurlRequest(req: CurlRequestLike): RequestDraft {
 	return draft;
 }
 
+/** Splits rows into the enabled and the disabled ones as name -> value maps (blank names dropped, the last duplicate wins). */
+function splitRows(rows: ReadonlyArray<{ key: string; value: string; enabled: boolean }>): [Record<string, string>, Record<string, string>] {
+	const enabled: Record<string, string> = {};
+	const disabled: Record<string, string> = {};
+	for (const row of rows) {
+		const key = row.key.trim();
+		if (key) (row.enabled ? enabled : disabled)[key] = row.value;
+	}
+	return [enabled, disabled];
+}
+
 /** Maps a draft to the subset a collection entry stores. */
 export function toSavedRequest(name: string, draft: RequestDraft): SavedRequestLike {
-	const headers: Record<string, string> = {};
-	for (const h of draft.headers) {
-		if (h.key.trim()) headers[h.key.trim()] = h.value;
-	}
-	const variables: Record<string, string> = {};
-	for (const v of draft.variables) {
-		if (v.key.trim()) variables[v.key.trim()] = v.value;
-	}
+	const [headers, disabledHeaders] = splitRows(draft.headers);
+	const [variables, disabledVariables] = splitRows(draft.variables);
 	const saved: SavedRequestLike = {
 		name,
 		method: draft.method,
 		url: draft.url,
 		headers,
-		body: draft.body,
+		// "None" means no body: nothing of an earlier body is saved either
+		body: draft.bodyFormat === 'raw' && draft.rawType === 'none' ? '' : draft.body,
 		variables,
 		timeoutSec: draft.timeoutSec,
 		sessionName: draft.sessionName,
 		environment: draft.environment,
 	};
+	if (Object.keys(disabledHeaders).length > 0) saved.disabledHeaders = disabledHeaders;
+	if (Object.keys(disabledVariables).length > 0) saved.disabledVariables = disabledVariables;
 	if (draft.bodyFormat !== 'raw') {
 		saved.bodyFormat = draft.bodyFormat === 'form-data' ? 'multipart' : 'urlencoded';
 		// File contents are never saved, only the name and type to re-attach.

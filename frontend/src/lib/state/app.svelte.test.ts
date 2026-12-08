@@ -9,6 +9,7 @@ vi.mock('../app-client', () => ({
 	cancelRequest: vi.fn(),
 	assertionKinds: vi.fn(),
 	sensitiveHeaderRules: vi.fn(),
+	getEnvironment: vi.fn(),
 	readClipboard: vi.fn(),
 	writeClipboard: vi.fn(),
 	openImportFile: vi.fn(),
@@ -517,5 +518,46 @@ describe('AppState restore', () => {
 		await app.refreshEnvironments();
 		expect(app.environments).toEqual(['dev']);
 		expect(req.environment).toBe('');
+	});
+});
+
+describe('variables for previews and completion', () => {
+	it('merges the selected environment with the request variables, request winning, disabled rows ignored', async () => {
+		vi.mocked(client.getEnvironment).mockResolvedValueOnce({ name: 'dev', variables: { HOST: 'dev.example.com', ID: 'env' } } as never);
+		req.environment = 'dev';
+		req.variables = [
+			{ id: '1', key: 'ID', value: 'req', enabled: true },
+			{ id: '2', key: 'OFF', value: 'x', enabled: false },
+		];
+		await app.syncEnvironmentVariables();
+		expect(app.variables).toEqual({ HOST: 'dev.example.com', ID: 'req' });
+		expect(app.variableNames.sort()).toEqual(['HOST', 'ID']);
+	});
+
+	it('clears the environment part when none is selected or it cannot be loaded', async () => {
+		vi.mocked(client.getEnvironment).mockResolvedValueOnce({ name: 'dev', variables: { A: '1' } } as never);
+		req.environment = 'dev';
+		await app.syncEnvironmentVariables();
+		expect(app.environmentVariables).toEqual({ A: '1' });
+		req.environment = '';
+		await app.syncEnvironmentVariables();
+		expect(app.environmentVariables).toEqual({});
+		vi.mocked(client.getEnvironment).mockRejectedValueOnce(new Error('gone'));
+		req.environment = 'broken';
+		await app.syncEnvironmentVariables();
+		expect(app.environmentVariables).toEqual({});
+	});
+
+	it('ignores a slow answer for an environment that is no longer selected', async () => {
+		let release!: (env: unknown) => void;
+		vi.mocked(client.getEnvironment).mockReturnValueOnce(new Promise((resolve) => (release = resolve)) as never);
+		req.environment = 'slow';
+		const first = app.syncEnvironmentVariables();
+		vi.mocked(client.getEnvironment).mockResolvedValueOnce({ name: 'fast', variables: { F: '1' } } as never);
+		req.environment = 'fast';
+		await app.syncEnvironmentVariables();
+		release({ name: 'slow', variables: { S: '1' } });
+		await first;
+		expect(app.environmentVariables).toEqual({ F: '1' });
 	});
 });

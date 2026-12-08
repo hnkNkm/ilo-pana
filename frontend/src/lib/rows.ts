@@ -4,6 +4,8 @@ export interface KeyValueRow {
 	id: string;
 	key: string;
 	value: string;
+	/** Tables that can switch rows off set this; absent means enabled. */
+	enabled?: boolean;
 }
 
 export interface ParamRow extends KeyValueRow {
@@ -22,6 +24,22 @@ export function ensureRowIds<T extends object>(rows: T[]): Array<T & { id: strin
 	});
 }
 
+/**
+ * Names used by more than one enabled row, compared case-insensitively and
+ * trimmed (header names are case-insensitive). Returned lower-cased.
+ */
+export function duplicateKeys(rows: ReadonlyArray<{ key: string; enabled?: boolean }>): Set<string> {
+	const seen = new Set<string>();
+	const duplicates = new Set<string>();
+	for (const row of rows) {
+		const key = row.key?.trim().toLowerCase();
+		if (!key || row.enabled === false) continue;
+		if (seen.has(key)) duplicates.add(key);
+		seen.add(key);
+	}
+	return duplicates;
+}
+
 export function newKeyValueRow(key = '', value = ''): KeyValueRow {
-	return { id: newRowId(), key, value };
+	return { id: newRowId(), key, value, enabled: true };
 }

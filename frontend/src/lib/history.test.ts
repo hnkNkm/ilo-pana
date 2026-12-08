@@ -45,7 +45,7 @@ describe('loadHistory', () => {
 		expect(loaded).toHaveLength(1);
 		expect(loaded[0].method).toBe('PATCH');
 		expect(loaded[0].url).toBe('https://legacy.example.com/x');
-		expect(loaded[0].headers).toEqual([{ key: 'Accept', value: 'text/plain' }]);
+		expect(loaded[0].headers).toEqual([{ key: 'Accept', value: 'text/plain', enabled: true }]);
 		expect(loaded[0].bodyFormat).toBe('raw');
 		expect(loaded[0].assertions).toEqual([]);
 	});
@@ -105,19 +105,19 @@ describe('addHistoryEntry', () => {
 	it('masks sensitive headers', () => {
 		const d = draft({
 			headers: [
-				{ key: 'Authorization', value: 'Bearer secret' },
-				{ key: 'Accept', value: 'application/json' },
+				{ key: 'Authorization', value: 'Bearer secret', enabled: true },
+				{ key: 'Accept', value: 'application/json', enabled: true },
 			],
 		});
 		const next = addHistoryEntry([], d, 1);
 		expect(next[0].headers).toEqual([
-			{ key: 'Authorization', value: '' },
-			{ key: 'Accept', value: 'application/json' },
+			{ key: 'Authorization', value: '', enabled: true },
+			{ key: 'Accept', value: 'application/json', enabled: true },
 		]);
 	});
 
 	it('does not mutate the input draft or entries', () => {
-		const d = draft({ headers: [{ key: 'Authorization', value: 'secret' }] });
+		const d = draft({ headers: [{ key: 'Authorization', value: 'secret', enabled: true }] });
 		const entries: HistoryEntry[] = [];
 		addHistoryEntry(entries, d, 1);
 		expect(d.headers[0].value).toBe('secret');

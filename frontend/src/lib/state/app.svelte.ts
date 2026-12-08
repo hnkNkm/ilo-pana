@@ -16,6 +16,7 @@ import {
 	exportCollection,
 	generateCurl,
 	getCollection,
+	getEnvironment,
 	listCollections,
 	listEnvironments,
 	sendRequest,
@@ -42,6 +43,7 @@ import {
 import { collectionNameFromJson, wouldOverwriteRequest, wouldReplaceCollection } from '../collection-rules';
 import { notify } from '../notify';
 import { setSensitiveRules } from '../sensitive-headers';
+import { mergeVariables, rowsToVariableMap, type VariableMap } from '../variables';
 import { fromSavedRequest, type RequestDraft } from '../request-draft';
 import { draftHasBody } from '../request-rules';
 import { applyError, CANCELLED_RESULT, NO_RESULT, responseResult, type LastResult } from '../response-state';
@@ -58,6 +60,18 @@ export class AppState {
 	isLoading = $state(false);
 	history = $state<HistoryEntry[]>(loadHistory(storage));
 	historyUrls = $derived([...new Set(this.history.map((h) => h.url))]);
+	/** Variables of the selected environment (for the resolved-URL preview, tooltips and completion). */
+	environmentVariables = $state<VariableMap>({});
+	private environmentLoad = 0;
+
+	/** Every variable a request would see: the environment's, overridden by the request's own enabled ones. */
+	get variables(): VariableMap {
+		return mergeVariables(this.environmentVariables, rowsToVariableMap(this.req.variables));
+	}
+
+	get variableNames(): string[] {
+		return Object.keys(this.variables);
+	}
 	environments = $state<string[]>([]);
 	/** Assertion kinds from the backend; the Assertions tab is driven by this list. */
 	assertionKinds = $state<KindInfo[]>([]);
@@ -240,6 +254,23 @@ export class AppState {
 		} catch {
 			// environments just won't load
 		}
+		await this.syncEnvironmentVariables();
+	}
+
+	/** Loads the selected environment's variables (cleared when none is selected or it cannot be read). */
+	async syncEnvironmentVariables() {
+		const name = this.req.environment;
+		const load = ++this.environmentLoad;
+		let loaded: VariableMap = {};
+		if (name) {
+			try {
+				loaded = { ...((await getEnvironment(name)).variables ?? {}) };
+			} catch {
+				loaded = {};
+			}
+		}
+		// a newer selection or refresh may have started meanwhile
+		if (load === this.environmentLoad) this.environmentVariables = loaded;
 	}
 
 	// ---- Collections ---------------------------------------------------------

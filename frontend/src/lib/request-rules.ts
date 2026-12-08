@@ -84,12 +84,21 @@ export interface AuthCredentials {
  * precedence over any manually entered Authorization header, whatever its case.
  */
 export function buildRequestHeaders(
-	rows: ReadonlyArray<{ key: string; value: string }>,
+	rows: ReadonlyArray<{ key: string; value: string; enabled?: boolean }>,
 	auth: AuthCredentials
 ): Record<string, string> {
 	const headers: Record<string, string> = {};
+	// Header names are case-insensitive: a later row replaces an earlier one with the
+	// same name, so what is sent does not depend on map ordering.
+	const spelled = new Map<string, string>();
 	for (const h of rows) {
-		if (h.key?.trim()) headers[h.key.trim()] = h.value ?? '';
+		const name = h.key?.trim();
+		if (!name || h.enabled === false) continue;
+		const lower = name.toLowerCase();
+		const earlier = spelled.get(lower);
+		if (earlier !== undefined) delete headers[earlier];
+		spelled.set(lower, name);
+		headers[name] = h.value ?? '';
 	}
 
 	let authorization = '';

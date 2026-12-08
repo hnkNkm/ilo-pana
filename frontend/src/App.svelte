@@ -23,6 +23,12 @@
 	const previous = loadWorkingDraft(localStorage);
 	if (previous) request.restoreWorking(previous);
 
+	// Keep the selected environment's variables at hand for previews and completion.
+	$effect(() => {
+		request.environment;
+		void app.syncEnvironmentVariables();
+	});
+
 	// Persist the working draft (debounced) so unsent edits survive a restart.
 	const persistDraft = debounce(() => saveWorkingDraft(localStorage, request.snapshot(), request.isDirty), 500);
 	$effect(() => {

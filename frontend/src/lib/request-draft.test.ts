@@ -18,16 +18,17 @@ function fullDraft(): RequestDraft {
 		method: 'POST',
 		url: 'https://api.example.com/v1/pets?verbose=yes',
 		headers: [
-			{ key: 'Content-Type', value: 'application/json' },
-			{ key: 'X-Trace', value: 'abc' },
+			{ key: 'Content-Type', value: 'application/json', enabled: true },
+			{ key: 'X-Trace', value: 'abc', enabled: true },
 		],
 		body: '{"name":"rex"}',
 		bodyFormat: 'form-data',
+		rawType: 'xml',
 		formFields: [
 			{ key: 'name', value: 'rex', type: 'text', fileName: '', contentType: '', hasFile: false },
 			{ key: 'avatar', value: '', type: 'file', fileName: 'avatar.png', contentType: 'image/png', hasFile: true },
 		],
-		variables: [{ key: 'TOKEN', value: 'secret' }],
+		variables: [{ key: 'TOKEN', value: 'secret', enabled: true }],
 		timeoutSec: 15,
 		sessionName: 'dev',
 		auth: { type: 'basic', username: 'alice' },
@@ -56,7 +57,7 @@ describe('request-draft round-trip', () => {
 		expect(restored).not.toBeNull();
 		expect(restored!.method).toBe('GET');
 		expect(restored!.url).toBe('https://api.example.com/x');
-		expect(restored!.headers).toEqual([{ key: 'Accept', value: 'application/json' }]);
+		expect(restored!.headers).toEqual([{ key: 'Accept', value: 'application/json', enabled: true }]);
 		expect(restored!.body).toBe('hello');
 		expect(restored!.bodyFormat).toBe('raw');
 		expect(restored!.formFields).toEqual([]);
@@ -64,6 +65,17 @@ describe('request-draft round-trip', () => {
 		expect(restored!.auth).toEqual({ type: 'none', username: '' });
 		expect(restored!.transport).toEqual({ insecure: false, followRedirects: true, maxRedirects: 10 });
 		expect(restored!.version).toBe(DRAFT_VERSION);
+	});
+
+	it('older drafts get enabled rows and a raw type inferred from Content-Type and body', () => {
+		const v3 = deserializeDraft(
+			JSON.stringify({ version: 3, method: 'POST', url: 'u', headers: [{ key: 'Content-Type', value: 'text/html' }], variables: [{ key: 'A', value: '1' }], body: '<p>' })
+		)!;
+		expect(v3.headers[0].enabled).toBe(true);
+		expect(v3.variables[0].enabled).toBe(true);
+		expect(v3.rawType).toBe('html');
+		const off = deserializeDraft(JSON.stringify({ headers: [{ key: 'A', value: 'b', enabled: false }] }))!;
+		expect(off.headers[0].enabled).toBe(false);
 	});
 
 	it('a draft without transport options verifies TLS and follows redirects; bad values are sanitised', () => {
@@ -118,18 +130,18 @@ describe('secrets policy', () => {
 
 	it('maskSensitiveHeaders blanks Authorization and friends', () => {
 		const masked = maskSensitiveHeaders([
-			{ key: 'Authorization', value: 'Bearer abc' },
-			{ key: 'X-API-Key', value: 'k' },
-			{ key: 'Proxy-Authorization', value: 'p' },
-			{ key: 'X-Refresh-Token', value: 't' },
-			{ key: 'X-Trace', value: 'keep' },
+			{ key: 'Authorization', value: 'Bearer abc', enabled: true },
+			{ key: 'X-API-Key', value: 'k', enabled: true },
+			{ key: 'Proxy-Authorization', value: 'p', enabled: true },
+			{ key: 'X-Refresh-Token', value: 't', enabled: true },
+			{ key: 'X-Trace', value: 'keep', enabled: true },
 		]);
 		expect(masked).toEqual([
-			{ key: 'Authorization', value: '' },
-			{ key: 'X-API-Key', value: '' },
-			{ key: 'Proxy-Authorization', value: '' },
-			{ key: 'X-Refresh-Token', value: '' },
-			{ key: 'X-Trace', value: 'keep' },
+			{ key: 'Authorization', value: '', enabled: true },
+			{ key: 'X-API-Key', value: '', enabled: true },
+			{ key: 'Proxy-Authorization', value: '', enabled: true },
+			{ key: 'X-Refresh-Token', value: '', enabled: true },
+			{ key: 'X-Trace', value: 'keep', enabled: true },
 		]);
 	});
 
@@ -181,10 +193,10 @@ describe('collection conversion', () => {
 		expect(restored.method).toBe('POST');
 		expect(restored.url).toBe('https://api.example.com/v1/pets?verbose=yes');
 		expect(restored.headers).toEqual([
-			{ key: 'Content-Type', value: 'application/json' },
-			{ key: 'X-Trace', value: 'abc' },
+			{ key: 'Content-Type', value: 'application/json', enabled: true },
+			{ key: 'X-Trace', value: 'abc', enabled: true },
 		]);
-		expect(restored.variables).toEqual([{ key: 'TOKEN', value: 'secret' }]);
+		expect(restored.variables).toEqual([{ key: 'TOKEN', value: 'secret', enabled: true }]);
 		expect(restored.body).toBe('{"name":"rex"}');
 	});
 });
@@ -204,7 +216,8 @@ describe('collection entries keep the full editor state', () => {
 		expect(saved.assertions).toEqual(draft.assertions);
 
 		const restored = fromSavedRequest(saved);
-		expect(restored).toEqual({ ...draft, headers: restored.headers, variables: restored.variables });
+		// the raw type is not stored in collections: it is read back from Content-Type
+		expect(restored).toEqual({ ...draft, rawType: 'json', headers: restored.headers, variables: restored.variables });
 		expect(restored.bodyFormat).toBe('form-data');
 		expect(restored.timeoutSec).toBe(15);
 		expect(restored.environment).toBe('staging');
@@ -212,6 +225,39 @@ describe('collection entries keep the full editor state', () => {
 		expect(restored.auth).toEqual({ type: 'basic', username: 'alice' });
 		expect(restored.assertions).toEqual(draft.assertions);
 		expect(restored.formFields).toEqual(draft.formFields);
+	});
+
+	it('disabled headers and variables are saved apart and come back disabled', () => {
+		const draft = {
+			...fullDraft(),
+			headers: [
+				{ key: 'Accept', value: 'a', enabled: true },
+				{ key: 'X-Off', value: 'b', enabled: false },
+			],
+			variables: [
+				{ key: 'ON', value: '1', enabled: true },
+				{ key: 'OFF', value: '2', enabled: false },
+			],
+		};
+		const saved = toSavedRequest('x', draft);
+		expect(saved.headers).toEqual({ Accept: 'a' });
+		expect(saved.disabledHeaders).toEqual({ 'X-Off': 'b' });
+		expect(saved.variables).toEqual({ ON: '1' });
+		expect(saved.disabledVariables).toEqual({ OFF: '2' });
+		const back = fromSavedRequest(saved);
+		expect(back.headers).toEqual(draft.headers);
+		expect(back.variables).toEqual(draft.variables);
+		// nothing disabled: the fields are left out
+		const plain = toSavedRequest('x', { ...draft, headers: [draft.headers[0]], variables: [] });
+		expect('disabledHeaders' in plain || 'disabledVariables' in plain).toBe(false);
+	});
+
+	it('None saves no body, and the raw type is read back from the Content-Type', () => {
+		const none = toSavedRequest('x', { ...fullDraft(), bodyFormat: 'raw', rawType: 'none', body: 'leftover' });
+		expect(none.body).toBe('');
+		expect(fromSavedRequest({ method: 'GET', url: 'u' }).rawType).toBe('none');
+		expect(fromSavedRequest({ method: 'POST', url: 'u', headers: { 'content-type': 'application/xml' }, body: '<a/>' }).rawType).toBe('xml');
+		expect(fromSavedRequest({ method: 'POST', url: 'u', body: 'plain words' }).rawType).toBe('text');
 	});
 
 	it('file parts keep name and type but never content, and need re-attaching', () => {

@@ -125,3 +125,35 @@ describe('draftHasBody', () => {
 		expect(draftHasBody({ body: 'ignored', bodyFormat: 'urlencoded', formFields: [{ key: ' ' }] })).toBe(false);
 	});
 });
+
+describe('buildRequestHeaders with disabled rows', () => {
+	it('skips rows that are switched off', () => {
+		const rows = [
+			{ key: 'A', value: '1', enabled: true },
+			{ key: 'B', value: '2', enabled: false },
+			{ key: 'C', value: '3' },
+		];
+		expect(buildRequestHeaders(rows, { type: 'none', username: '', password: '', token: '' })).toEqual({ A: '1', C: '3' });
+	});
+});
+
+describe('buildRequestHeaders with repeated names', () => {
+	const none = { type: 'none' as const, username: '', password: '', token: '' };
+	it('the last row wins, whatever the casing', () => {
+		expect(
+			buildRequestHeaders(
+				[
+					{ key: 'Accept', value: 'a' },
+					{ key: 'accept', value: 'b' },
+					{ key: 'X-A', value: '1' },
+					{ key: 'X-A', value: '2' },
+				],
+				none
+			)
+		).toEqual({ accept: 'b', 'X-A': '2' });
+	});
+
+	it('a disabled later row does not replace an enabled one', () => {
+		expect(buildRequestHeaders([{ key: 'A', value: '1' }, { key: 'a', value: '2', enabled: false }], none)).toEqual({ A: '1' });
+	});
+});
