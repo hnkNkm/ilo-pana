@@ -177,18 +177,21 @@ func TestUnmarshalInvalidJSON(t *testing.T) {
 
 func fullRequest() SavedRequest {
 	return SavedRequest{
-		Name:        "upload",
-		Method:      "POST",
-		URL:         "https://example.com/up",
-		Headers:     map[string]string{"X-A": "1"},
-		Variables:   map[string]string{"ID": "7"},
-		BodyFormat:  "multipart",
-		FormFields:  []SavedFormField{{Key: "name", Value: "alice"}, {Key: "avatar", Type: "file", FileName: "a.png", ContentType: "image/png"}},
-		TimeoutSec:  45,
-		SessionName: "dev-session",
-		Environment: "staging",
-		Assertions:  []SavedAssertion{{Name: "ok", Kind: "status_equals", Target: "200"}, {Kind: "json_path_equals", Target: "a.b", Expected: "1"}},
-		Auth:        &SavedAuth{Type: "basic", Username: "alice"},
+		Name:         "upload",
+		Method:       "POST",
+		URL:          "https://example.com/up",
+		Headers:      map[string]string{"X-A": "1"},
+		Variables:    map[string]string{"ID": "7"},
+		BodyFormat:   "multipart",
+		FormFields:   []SavedFormField{{Key: "name", Value: "alice"}, {Key: "avatar", Type: "file", FileName: "a.png", ContentType: "image/png"}},
+		TimeoutSec:   45,
+		SessionName:  "dev-session",
+		Environment:  "staging",
+		Assertions:   []SavedAssertion{{Name: "ok", Kind: "status_equals", Target: "200"}, {Kind: "json_path_equals", Target: "a.b", Expected: "1"}},
+		Auth:         &SavedAuth{Type: "basic", Username: "alice"},
+		Insecure:     true,
+		NoFollow:     true,
+		MaxRedirects: 3,
 	}
 }
 
@@ -225,7 +228,7 @@ func TestSavedRequestNeverStoresSecrets(t *testing.T) {
 
 func TestSavedRequestOmitsEmptyOptionalFields(t *testing.T) {
 	out, _ := json.Marshal(SavedRequest{Name: "n", Method: "GET", URL: "u"})
-	for _, key := range []string{"bodyFormat", "formFields", "timeoutSec", "sessionName", "environment", "assertions", "auth"} {
+	for _, key := range []string{"bodyFormat", "formFields", "timeoutSec", "sessionName", "environment", "assertions", "auth", "insecure", "noFollow", "maxRedirects"} {
 		if strings.Contains(string(out), `"`+key+`"`) {
 			t.Errorf("empty %s should be omitted: %s", key, out)
 		}
@@ -242,7 +245,7 @@ func TestOldCollectionFilesStillLoad(t *testing.T) {
 	if req.Method != "POST" || req.Body != "x" || req.Headers["A"] != "1" || req.Variables["V"] != "1" {
 		t.Errorf("legacy request = %+v", req)
 	}
-	if req.BodyFormat != "" || len(req.FormFields) != 0 || req.TimeoutSec != 0 || req.Auth != nil || len(req.Assertions) != 0 {
+	if req.BodyFormat != "" || len(req.FormFields) != 0 || req.TimeoutSec != 0 || req.Auth != nil || len(req.Assertions) != 0 || req.Insecure || req.NoFollow || req.MaxRedirects != 0 {
 		t.Errorf("new fields should default to empty: %+v", req)
 	}
 }

@@ -9,12 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/config"
+	"ilo-pana/internal/response"
 )
 
 func newTestExecutor(t *testing.T) (*RequestExecutor, *EnvironmentService) {
@@ -336,13 +338,13 @@ func TestRequestExecutor_GenerateCurl(t *testing.T) {
 // The Wails bridge sends camelCase keys; pin the JSON contract the frontend uses.
 func TestRequestParams_JSONKeys(t *testing.T) {
 	var p RequestParams
-	in := `{"method":"POST","url":"u","body":"b","bodyFormat":"multipart","formFields":[{"key":"k","value":"v","isFile":false,"fileName":"","fileContent":null,"contentType":""}],"headers":{"A":"1"},"timeoutMs":1500,"sessionName":"s","sessionNew":true,"variables":{"V":"1"},"environment":"dev"}`
+	in := `{"method":"POST","url":"u","body":"b","bodyFormat":"multipart","formFields":[{"key":"k","value":"v","isFile":false,"fileName":"","fileContent":null,"contentType":""}],"headers":{"A":"1"},"timeoutMs":1500,"sessionName":"s","sessionNew":true,"variables":{"V":"1"},"environment":"dev","insecure":true,"noFollow":true,"maxRedirects":3}`
 	if err := json.Unmarshal([]byte(in), &p); err != nil {
 		t.Fatalf("Unmarshal() error = %v", err)
 	}
 	if p.Method != "POST" || p.URL != "u" || p.Body != "b" || p.BodyFormat != config.BodyFormatMultipart ||
 		len(p.FormFields) != 1 || p.Headers["A"] != "1" || p.TimeoutMs != 1500 || p.SessionName != "s" ||
-		!p.SessionNew || p.Variables["V"] != "1" || p.Environment != "dev" {
+		!p.SessionNew || p.Variables["V"] != "1" || p.Environment != "dev" || !p.Insecure || !p.NoFollow || p.MaxRedirects != 3 {
 		t.Errorf("decoded params = %+v", p)
 	}
 
@@ -514,5 +516,79 @@ func TestRequestExecutor_RunEvaluatesAssertions(t *testing.T) {
 	none, err := ex.Run(context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 5000})
 	if err != nil || none.Assertions == nil || len(none.Assertions) != 0 {
 		t.Errorf("Run() without rules = %+v, %v; want an empty non-nil list", none, err)
+	}
+}
+
+func TestRequestExecutor_VerifiesTLSUnlessInsecure(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "secure") }))
+	defer server.Close()
+	ex, _ := newTestExecutor(t)
+
+	if _, err := ex.Execute(context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 5000}); err == nil {
+		t.Fatal("a self-signed certificate must be rejected by default")
+	}
+	data, err := ex.Execute(context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 5000, Insecure: true})
+	if err != nil {
+		t.Fatalf("Insecure request error = %v", err)
+	}
+	if data.Body != "secure" {
+		t.Errorf("Body = %q", data.Body)
+	}
+}
+
+func redirectServer(t *testing.T, hops int) *httptest.Server {
+	t.Helper()
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := 0
+		if r.URL.Path != "/" {
+			n, _ = strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/hop/"))
+		}
+		if n >= hops {
+			io.WriteString(w, "arrived")
+			return
+		}
+		http.Redirect(w, r, "/hop/"+strconv.Itoa(n+1), http.StatusFound)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestRequestExecutor_RedirectOptions(t *testing.T) {
+	server := redirectServer(t, 3)
+	ex, _ := newTestExecutor(t)
+	run := func(p RequestParams) (*response.ResponseData, error) {
+		p.Method, p.URL, p.TimeoutMs = "GET", server.URL, 5000
+		return ex.Execute(context.Background(), p)
+	}
+
+	data, err := run(RequestParams{})
+	if err != nil {
+		t.Fatalf("default: %v", err)
+	}
+	if data.Body != "arrived" || len(data.Redirects) != 3 {
+		t.Errorf("followed by default: body=%q redirects=%d", data.Body, len(data.Redirects))
+	}
+
+	data, err = run(RequestParams{NoFollow: true})
+	if err != nil {
+		t.Fatalf("NoFollow: %v", err)
+	}
+	if data.StatusCode != 302 || len(data.Redirects) != 0 {
+		t.Errorf("NoFollow: status=%d redirects=%d, want the first 302 itself", data.StatusCode, len(data.Redirects))
+	}
+
+	if _, err = run(RequestParams{MaxRedirects: 2}); err == nil || !strings.Contains(err.Error(), "stopped after 2 redirects") {
+		t.Errorf("MaxRedirects 2 over 3 hops: err = %v", err)
+	}
+	data, err = run(RequestParams{MaxRedirects: 3})
+	if err != nil || data.Body != "arrived" {
+		t.Errorf("MaxRedirects 3 over 3 hops: err=%v", err)
+	}
+
+	for _, bad := range []int{-1, MaxRedirectsLimit + 1} {
+		if _, err = run(RequestParams{MaxRedirects: bad}); err == nil || !strings.Contains(err.Error(), "max redirects") {
+			t.Errorf("MaxRedirects %d: err = %v, want a range error", bad, err)
+		}
 	}
 }

@@ -35,7 +35,16 @@ type RequestParams struct {
 	// Assertions are evaluated against the response by Run, in the same
 	// round trip, so the response never travels back to the backend.
 	Assertions []assertion.Rule `json:"assertions"`
+	// Insecure skips TLS certificate verification for this request.
+	Insecure bool `json:"insecure"`
+	// NoFollow returns the first redirect response instead of following it.
+	NoFollow bool `json:"noFollow"`
+	// MaxRedirects limits the redirects followed (0 = the default of 10).
+	MaxRedirects int `json:"maxRedirects"`
 }
+
+// MaxRedirectsLimit is the highest redirect limit a request may ask for.
+const MaxRedirectsLimit = 50
 
 // ExecuteResult is what Run returns: the response and the outcome of the
 // request's assertions (in rule order; empty when there are none).
@@ -171,6 +180,10 @@ func (e *RequestExecutor) Execute(ctx context.Context, params RequestParams) (*r
 		timeout = time.Duration(params.TimeoutMs) * time.Millisecond
 	}
 
+	if params.MaxRedirects < 0 || params.MaxRedirects > MaxRedirectsLimit {
+		return nil, withUndefined(fmt.Errorf("max redirects must be between 0 and %d", MaxRedirectsLimit), &undefined)
+	}
+
 	cfg := &config.Config{
 		Method:         method,
 		URL:            expandedURL,
@@ -185,6 +198,11 @@ func (e *RequestExecutor) Execute(ctx context.Context, params RequestParams) (*r
 		SessionNew:     params.SessionNew,
 		SessionHeaders: false,
 		Variables:      params.Variables,
+		Transport: config.TransportOptions{
+			Insecure:     params.Insecure,
+			NoFollow:     params.NoFollow,
+			MaxRedirects: params.MaxRedirects,
+		},
 	}
 	if cfg.Headers == nil {
 		cfg.Headers = make(map[string]string)
@@ -194,6 +212,9 @@ func (e *RequestExecutor) Execute(ctx context.Context, params RequestParams) (*r
 	if err != nil {
 		return nil, withUndefined(fmt.Errorf("failed to create client: %w", err), &undefined)
 	}
+	// A request with transport options owns its transport; release its idle
+	// connections when the request is done.
+	defer c.Close()
 
 	data, err := c.ExecuteForGUIContext(ctx)
 	if err != nil {

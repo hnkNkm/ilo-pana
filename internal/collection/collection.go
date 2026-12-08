@@ -33,6 +33,13 @@ type SavedRequest struct {
 	// Auth records the auth type and username; the secret is never stored.
 	Auth *SavedAuth `json:"auth,omitempty"`
 
+	// Insecure skips TLS certificate verification when the request is sent.
+	Insecure bool `json:"insecure,omitempty"`
+	// NoFollow returns the first redirect response instead of following it.
+	NoFollow bool `json:"noFollow,omitempty"`
+	// MaxRedirects is the redirect limit (0 = default).
+	MaxRedirects int `json:"maxRedirects,omitempty"`
+
 	Created time.Time `json:"created"`
 	Updated time.Time `json:"updated"`
 }
