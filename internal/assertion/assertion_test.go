@@ -1,6 +1,8 @@
 package assertion
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"ilo-pana/internal/response"
@@ -81,28 +83,50 @@ func TestEvaluateInvalidJSON(t *testing.T) {
 func TestParsePath(t *testing.T) {
 	tests := []struct {
 		path string
-		want []string
+		want string // segments rendered as key, #index or *
 	}{
-		{"a.b.c", []string{"a", "b", "c"}},
-		{"a[0].b", []string{"a", "0", "b"}},
-		{"a.b[1][2]", []string{"a", "b", "1", "2"}},
-		{"$.a.b", []string{"a", "b"}},
-		{"$", nil},
-		{"", nil},
-		{"a..b", []string{"a", "b"}},
-		{"data.items.1.name", []string{"data", "items", "1", "name"}},
+		{"a.b.c", "a b c"},
+		{"a[0].b", "a #0 b"},
+		{"a.b[1][2]", "a b #1 #2"},
+		{"$.a.b", "a b"},
+		{"$", ""},
+		{"", ""},
+		{"a..b", "a b"},
+		{"data.items.1.name", "data items #1 name"},
+		{"a[-1]", "a #-1"},
+		{"a[*].b", "a * b"},
+		{"a.*.b", "a * b"},
+		{`["a.b"].c`, "a.b c"},
+		{`a['x y'][0]`, "a x y #0"},
+		{`["it\'s"]`, "it's"},
+		{`$["a"]["b"]`, "a b"},
+		{`a["0"]`, "a 0"}, // quoted: a key, never an index
 	}
 	for _, tt := range tests {
-		got := parsePath(tt.path)
-		if len(got) != len(tt.want) {
-			t.Errorf("parsePath(%q) = %v, want %v", tt.path, got, tt.want)
+		segs, err := parsePath(tt.path)
+		if err != nil {
+			t.Errorf("parsePath(%q) error = %v", tt.path, err)
 			continue
 		}
-		for i := range got {
-			if got[i] != tt.want[i] {
-				t.Errorf("parsePath(%q) = %v, want %v", tt.path, got, tt.want)
-				break
+		var parts []string
+		for _, s := range segs {
+			switch {
+			case s.wildcard:
+				parts = append(parts, "*")
+			case s.numeric:
+				parts = append(parts, fmt.Sprintf("#%d", s.index))
+			default:
+				parts = append(parts, s.key)
 			}
+		}
+		if got := strings.Join(parts, " "); got != tt.want {
+			t.Errorf("parsePath(%q) = %q, want %q", tt.path, got, tt.want)
+		}
+	}
+
+	for _, bad := range []string{"a[0", "a[", `a["x`, `a["x"`, "a[]", `a["x"y]`} {
+		if _, err := parsePath(bad); err == nil {
+			t.Errorf("parsePath(%q) should fail", bad)
 		}
 	}
 }

@@ -56,6 +56,8 @@ Pattern call-outs:
 | `frontend/src/` | `App.svelte` (state), `lib/components/` (feature components), `lib/components/ui/` (shadcn-svelte primitives), `lib/*.ts` (pure logic + tests) | GUI |
 | `frontend/wailsjs/` | Generated Wails bindings, committed | GUI |
 
+Assertion notes (`internal/assertion`): `Kinds()` lists every rule kind for the UI; JSON bodies are decoded once per `Evaluate` with exact numbers (`UseNumber`); JSON paths support `a.b`, `[0]`, `[-1]`, `[*]` and `["quoted.key"]` (wildcards: exists/contains pass on any match, equals/length/type need all); response headers are read through `lookupHeader`, the one place that knows how `ResponseData.Headers` is stored.
+
 OpenAPI import notes: local `$ref`s are resolved for parameters, request bodies and schemas; media-level `example(s)` beat schema-generated examples; server variable defaults are substituted; a relative/missing server URL becomes a `{{baseUrl}}` prefix (reported in `Document.Warnings` / `ImportDetailed`); the media type is chosen deterministically (`application/json`, then `*+json`, then first sorted) and sets `Content-Type`; re-import only adds endpoints whose name is new (`Import` returns the number added).
 
 ## Development Commands
