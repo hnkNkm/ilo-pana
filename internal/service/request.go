@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"ilo-pana/internal/assertion"
+	"ilo-pana/internal/capture"
 	"ilo-pana/internal/client"
 	"ilo-pana/internal/config"
 	"ilo-pana/internal/curl"
@@ -35,6 +37,10 @@ type RequestParams struct {
 	// Assertions are evaluated against the response by Run, in the same
 	// round trip, so the response never travels back to the backend.
 	Assertions []assertion.Rule `json:"assertions"`
+	// Captures take values from the response; Run reports them in
+	// ExecuteResult.Captures and the caller decides what to do with them
+	// (typically: set request variables for the next request).
+	Captures []capture.Rule `json:"captures"`
 	// Insecure skips TLS certificate verification for this request.
 	Insecure bool `json:"insecure"`
 	// NoFollow returns the first redirect response instead of following it.
@@ -46,15 +52,20 @@ type RequestParams struct {
 // MaxRedirectsLimit is the highest redirect limit a request may ask for.
 const MaxRedirectsLimit = 50
 
-// ExecuteResult is what Run returns: the response and the outcome of the
-// request's assertions (in rule order; empty when there are none).
+// ExecuteResult is what Run returns: the response, the outcome of the
+// request's assertions and the outcome of its captures (both in rule order;
+// empty when there are none).
 type ExecuteResult struct {
 	Response   *response.ResponseData `json:"response"`
 	Assertions []assertion.Result     `json:"assertions"`
+	Captures   []capture.Result       `json:"captures"`
 }
 
-// Run executes the request like Execute and evaluates params.Assertions
-// against the response.
+// Run executes the request like Execute, evaluates params.Assertions against
+// the response and applies params.Captures to it. Assertions and captures
+// run for every HTTP status (a 401 can carry a value too); when the request
+// itself fails (connection, timeout, cancellation) there is no response and
+// Run returns the error instead.
 func (e *RequestExecutor) Run(ctx context.Context, params RequestParams) (*ExecuteResult, error) {
 	data, err := e.Execute(ctx, params)
 	if err != nil {
@@ -64,7 +75,29 @@ func (e *RequestExecutor) Run(ctx context.Context, params RequestParams) (*Execu
 	if results == nil {
 		results = []assertion.Result{}
 	}
-	return &ExecuteResult{Response: data, Assertions: results}, nil
+	_, captures := capture.Extract(captureInput(data), params.Captures)
+	if captures == nil {
+		captures = []capture.Result{}
+	}
+	return &ExecuteResult{Response: data, Assertions: results, Captures: captures}, nil
+}
+
+// captureInput presents a response to the capture package: status, headers
+// in received order and the raw body bytes (decoded from base64 for binary
+// content).
+func captureInput(data *response.ResponseData) capture.Input {
+	in := capture.Input{StatusCode: data.StatusCode}
+	for _, h := range data.Headers {
+		in.Headers = append(in.Headers, capture.Header{Name: h.Name, Value: h.Value})
+	}
+	if data.IsBinary {
+		if raw, err := base64.StdEncoding.DecodeString(data.BodyBase64); err == nil {
+			in.Body = raw
+		}
+	} else {
+		in.Body = []byte(data.Body)
+	}
+	return in
 }
 
 // RequestExecutor executes HTTP requests with environment and

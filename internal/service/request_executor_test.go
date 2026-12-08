@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ilo-pana/internal/assertion"
+	"ilo-pana/internal/capture"
 	"ilo-pana/internal/config"
 	"ilo-pana/internal/response"
 )
@@ -28,7 +29,7 @@ func newTestExecutor(t *testing.T) (*RequestExecutor, *EnvironmentService) {
 func TestRequestExecutor_BasicExecution(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"ok": "yes"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"ok": "yes"}) // a write error means the client left
 	}))
 	defer server.Close()
 
@@ -47,7 +48,7 @@ func TestRequestExecutor_BasicExecution(t *testing.T) {
 
 func TestRequestExecutor_EnvironmentMergeAndOverride(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"path":    r.URL.Path,
 			"headers": r.Header,
 		})
@@ -134,7 +135,7 @@ func TestRequestExecutor_SessionNewResetsStoredCookies(t *testing.T) {
 		if r.URL.Path == "/login" {
 			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "abc", Path: "/"})
 		}
-		w.Write([]byte("cookie=" + r.Header.Get("Cookie")))
+		_, _ = w.Write([]byte("cookie=" + r.Header.Get("Cookie")))
 	}))
 	defer server.Close()
 
@@ -211,8 +212,8 @@ func TestRequestExecutor_UndefinedVariablesAppearInRequestErrors(t *testing.T) {
 
 func TestRequestExecutor_DoesNotMutateCallerFormFields(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.ParseForm()
-		w.Write([]byte(r.PostForm.Get("k")))
+		_ = r.ParseForm() // a malformed form just yields an empty value below
+		_, _ = w.Write([]byte(r.PostForm.Get("k")))
 	}))
 	defer server.Close()
 
@@ -248,8 +249,11 @@ func TestRequestExecutor_ValidatesURLOnce(t *testing.T) {
 	os.Stderr = w
 	ex, _ := newTestExecutor(t)
 	_, execErr := ex.Execute(context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 5000})
-	w.Close()
+	closeErr := w.Close()
 	os.Stderr = old
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	out, _ := io.ReadAll(r)
 	if execErr != nil {
 		t.Fatalf("Execute() error = %v", execErr)
@@ -480,8 +484,8 @@ func TestRequestExecutor_DuplicateRequestID(t *testing.T) {
 	if _, err := ex.Execute(context.Background(), RequestParams{Method: "GET", URL: server.URL, RequestID: "dup"}); err == nil {
 		t.Error("a second request with the same id should be rejected")
 	}
-	ex.Cancel("dup")
-	waitErr(t, first)
+	_ = ex.Cancel("dup")  // whether it was still running does not matter here
+	_ = waitErr(t, first) // the cancelled request fails; waitErr itself fails the test on a hang
 }
 
 func TestRequestExecutor_CancelUnknownID(t *testing.T) {
@@ -494,7 +498,7 @@ func TestRequestExecutor_CancelUnknownID(t *testing.T) {
 func TestRequestExecutor_RunEvaluatesAssertions(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
-		io.WriteString(w, "hello world")
+		_, _ = io.WriteString(w, "hello world")
 	}))
 	defer server.Close()
 	ex, _ := newTestExecutor(t)
@@ -520,7 +524,7 @@ func TestRequestExecutor_RunEvaluatesAssertions(t *testing.T) {
 }
 
 func TestRequestExecutor_VerifiesTLSUnlessInsecure(t *testing.T) {
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "secure") }))
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "secure") }))
 	defer server.Close()
 	ex, _ := newTestExecutor(t)
 
@@ -538,14 +542,13 @@ func TestRequestExecutor_VerifiesTLSUnlessInsecure(t *testing.T) {
 
 func redirectServer(t *testing.T, hops int) *httptest.Server {
 	t.Helper()
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := 0
 		if r.URL.Path != "/" {
 			n, _ = strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/hop/"))
 		}
 		if n >= hops {
-			io.WriteString(w, "arrived")
+			_, _ = io.WriteString(w, "arrived")
 			return
 		}
 		http.Redirect(w, r, "/hop/"+strconv.Itoa(n+1), http.StatusFound)
@@ -590,5 +593,136 @@ func TestRequestExecutor_RedirectOptions(t *testing.T) {
 		if _, err = run(RequestParams{MaxRedirects: bad}); err == nil || !strings.Contains(err.Error(), "max redirects") {
 			t.Errorf("MaxRedirects %d: err = %v, want a range error", bad, err)
 		}
+	}
+}
+
+func TestRequestExecutor_RunCaptures(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"v7"`)
+		w.Header().Add("Set-Cookie", "a=1")
+		w.Header().Add("Set-Cookie", "b=2")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"data":{"token":"tok-1","id":12345678901234567890},"note":"order id=42 done"}`)
+	}))
+	defer server.Close()
+	ex, _ := newTestExecutor(t)
+
+	res, err := ex.Run(context.Background(), RequestParams{
+		Method: "GET", URL: server.URL, TimeoutMs: 5000,
+		Captures: []capture.Rule{
+			{Variable: "TOKEN", Source: capture.SourceJSONPath, Expression: "data.token"},
+			{Variable: "ID", Source: capture.SourceJSONPath, Expression: "data.id"},
+			{Variable: "ETAG", Source: capture.SourceHeader, Expression: "etag"},
+			{Variable: "COOKIE", Source: capture.SourceHeader, Expression: "Set-Cookie"},
+			{Variable: "CODE", Source: capture.SourceStatus},
+			{Variable: "ORDER", Source: capture.SourceBodyRegex, Expression: `id=(\d+)`},
+			{Variable: "MISSING", Source: capture.SourceJSONPath, Expression: "nope"},
+			{Variable: "1bad", Source: capture.SourceStatus},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	want := []struct {
+		variable string
+		ok       bool
+		value    string
+	}{
+		{"TOKEN", true, "tok-1"},
+		{"ID", true, "12345678901234567890"}, // exact, not float-rounded
+		{"ETAG", true, `"v7"`},
+		{"COOKIE", true, "a=1"}, // first value of a repeated header
+		{"CODE", true, "201"},
+		{"ORDER", true, "42"},
+		{"MISSING", false, ""},
+		{"1bad", false, ""},
+	}
+	if len(res.Captures) != len(want) {
+		t.Fatalf("captures = %+v", res.Captures)
+	}
+	for i, w := range want {
+		got := res.Captures[i]
+		if got.Variable != w.variable || got.OK != w.ok || got.Value != w.value || got.Message == "" {
+			t.Errorf("capture %d = %+v, want %+v", i, got, w)
+		}
+	}
+
+	none, err := ex.Run(context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 5000})
+	if err != nil || none.Captures == nil || len(none.Captures) != 0 {
+		t.Errorf("Run() without rules: captures = %+v, err = %v; want an empty non-nil list", none, err)
+	}
+}
+
+func TestRequestExecutor_RunCapturesFromHTTPErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Reason", "expired")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"retry_token":"again"}`)
+	}))
+	defer server.Close()
+	ex, _ := newTestExecutor(t)
+
+	res, err := ex.Run(context.Background(), RequestParams{
+		Method: "GET", URL: server.URL, TimeoutMs: 5000,
+		Captures: []capture.Rule{
+			{Variable: "RETRY", Source: capture.SourceJSONPath, Expression: "retry_token"},
+			{Variable: "WHY", Source: capture.SourceHeader, Expression: "X-Reason"},
+			{Variable: "CODE", Source: capture.SourceStatus},
+		},
+	})
+	if err != nil {
+		t.Fatalf("an HTTP error status is not a failure: %v", err)
+	}
+	if res.Response.StatusCode != 401 || len(res.Captures) != 3 || !res.Captures[0].OK || res.Captures[0].Value != "again" ||
+		res.Captures[1].Value != "expired" || res.Captures[2].Value != "401" {
+		t.Errorf("captures = %+v", res.Captures)
+	}
+}
+
+func TestRequestExecutor_RunCapturesBinaryBodiesWithRegex(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte{0xff, 0xfe, 'i', 'd', '=', '9', 0x00})
+	}))
+	defer server.Close()
+	ex, _ := newTestExecutor(t)
+	res, err := ex.Run(context.Background(), RequestParams{
+		Method: "GET", URL: server.URL, TimeoutMs: 5000,
+		Captures: []capture.Rule{{Variable: "ID", Source: capture.SourceBodyRegex, Expression: `id=(\d)`}},
+	})
+	if err != nil || !res.Response.IsBinary || !res.Captures[0].OK || res.Captures[0].Value != "9" {
+		t.Errorf("binary body capture: %+v, %v", res, err)
+	}
+}
+
+func TestRequestExecutor_RunDoesNotCaptureWhenTheRequestFails(t *testing.T) {
+	closed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := closed.URL
+	closed.Close()
+	ex, _ := newTestExecutor(t)
+	rules := []capture.Rule{{Variable: "CODE", Source: capture.SourceStatus}}
+
+	// Connection failure.
+	res, err := ex.Run(context.Background(), RequestParams{Method: "GET", URL: url, TimeoutMs: 5000, Captures: rules})
+	if err == nil || res != nil {
+		t.Errorf("connection failure: res = %+v, err = %v; want an error and no result", res, err)
+	}
+
+	// Cancellation.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer slow.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+	res, err = ex.Run(ctx, RequestParams{Method: "GET", URL: slow.URL, TimeoutMs: 5000, Captures: rules})
+	if !errors.Is(err, ErrRequestCancelled) || res != nil {
+		t.Errorf("cancelled: res = %+v, err = %v", res, err)
 	}
 }

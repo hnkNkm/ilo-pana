@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ilo-pana/internal/assertion"
+	"ilo-pana/internal/capture"
 	"ilo-pana/internal/collection"
 	"ilo-pana/internal/config"
 	"ilo-pana/internal/environment"
@@ -30,7 +31,7 @@ func TestExecuteRequest(t *testing.T) {
 			"headers": r.Header,
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(resp)
+		_ = json.NewEncoder(w).Encode(resp) // a write error means the client left
 	}))
 	defer server.Close()
 
@@ -623,7 +624,7 @@ func TestExecuteRequest_Base64Upload(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }() // read-only upload part
 		gotName, gotType = hdr.Filename, hdr.Header.Get("Content-Type")
 		gotFile, _ = io.ReadAll(f)
 	}))
@@ -654,7 +655,7 @@ func TestExecuteRequest_AssertionsInTheSameRoundTrip(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Trace", "abc")
-		fmt.Fprint(w, `{"name":"pikachu","stats":[1,2,3]}`)
+		_, _ = fmt.Fprint(w, `{"name":"pikachu","stats":[1,2,3]}`)
 	}))
 	defer server.Close()
 	app := newTestApp(t)
@@ -751,7 +752,7 @@ func TestExecuteRequest_GUIReceivesTheResponseAsReceived(t *testing.T) {
 		w.Header().Set("X-Api-Key", "secret-key-value")
 		w.Header().Add("Set-Cookie", "a=1")
 		w.Header().Add("Set-Cookie", "b=2")
-		fmt.Fprint(w, `{"z":1,"a":12345678901234567890}`)
+		_, _ = fmt.Fprint(w, `{"z":1,"a":12345678901234567890}`)
 	}))
 	defer server.Close()
 	res, err := newTestApp(t).ExecuteRequest(service.RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 5000})
@@ -765,6 +766,101 @@ func TestExecuteRequest_GUIReceivesTheResponseAsReceived(t *testing.T) {
 	for _, want := range []string{`"name":"X-Api-Key","value":"secret-key-value"`, `"name":"Set-Cookie","value":"a=1"`, `"name":"Set-Cookie","value":"b=2"`, `"sizeBytes":32`} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("JSON %s lacks %s", out, want)
+		}
+	}
+}
+
+func TestExecuteRequestCaptures(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"v1"`)
+		if r.URL.Path == "/denied" {
+			w.WriteHeader(http.StatusForbidden)
+		}
+		_, _ = io.WriteString(w, `{"access_token":"tok-9","user":{"id":7}}`)
+	}))
+	defer server.Close()
+	app := newTestApp(t)
+
+	rules := []capture.Rule{
+		{Variable: "TOKEN", Source: capture.SourceJSONPath, Expression: "access_token"},
+		{Variable: "UID", Source: capture.SourceJSONPath, Expression: "user.id"},
+		{Variable: "ETAG", Source: capture.SourceHeader, Expression: "ETag"},
+		{Variable: "CODE", Source: capture.SourceStatus},
+		{Variable: "UID2", Source: capture.SourceBodyRegex, Expression: `"id":(\d+)`},
+		{Variable: "NOPE", Source: capture.SourceJSONPath, Expression: "missing"},
+	}
+	for _, path := range []string{"/login", "/denied"} {
+		res, err := app.ExecuteRequest(service.RequestParams{Method: "GET", URL: server.URL + path, TimeoutMs: 5000, Captures: rules})
+		if err != nil {
+			t.Fatalf("%s: ExecuteRequest() error = %v", path, err)
+		}
+		got := map[string]string{}
+		for _, c := range res.Captures {
+			if c.OK {
+				got[c.Variable] = c.Value
+			}
+		}
+		wantCode := "200"
+		if path == "/denied" {
+			wantCode = "403" // HTTP errors still capture
+		}
+		want := map[string]string{"TOKEN": "tok-9", "UID": "7", "ETAG": `"v1"`, "CODE": wantCode, "UID2": "7"}
+		if !reflect.DeepEqual(got, want) || len(res.Captures) != len(rules) || res.Captures[5].OK {
+			t.Errorf("%s: captures = %+v", path, res.Captures)
+		}
+	}
+
+	// The frontend reads these exact JSON keys, in both directions.
+	out, err := json.Marshal(service.ExecuteResult{Captures: []capture.Result{{Variable: "A", OK: true, Value: "1", Message: "m"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"captures":`, `"variable":"A"`, `"ok":true`, `"value":"1"`, `"message":"m"`} {
+		if !strings.Contains(string(out), key) {
+			t.Errorf("ExecuteResult JSON %s lacks %s", out, key)
+		}
+	}
+	var params service.RequestParams
+	in := `{"method":"GET","url":"http://x.test","captures":[{"variable":"T","source":"json_path","expression":"a.b"}]}`
+	if err := json.Unmarshal([]byte(in), &params); err != nil || len(params.Captures) != 1 || params.Captures[0].Source != capture.SourceJSONPath || params.Captures[0].Expression != "a.b" {
+		t.Errorf("RequestParams JSON: %+v, %v", params.Captures, err)
+	}
+}
+
+func TestExecuteRequestDoesNotCaptureOnTransportFailure(t *testing.T) {
+	closed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := closed.URL
+	closed.Close()
+	res, err := newTestApp(t).ExecuteRequest(service.RequestParams{
+		Method: "GET", URL: url, TimeoutMs: 5000,
+		Captures: []capture.Rule{{Variable: "CODE", Source: capture.SourceStatus}},
+	})
+	if err == nil || res != nil {
+		t.Errorf("res = %+v, err = %v; want an error and no captures", res, err)
+	}
+}
+
+func TestCaptureSources(t *testing.T) {
+	sources := newTestApp(t).CaptureSources()
+	byName := map[capture.Source]capture.SourceInfo{}
+	for _, s := range sources {
+		byName[s.Source] = s
+	}
+	for _, want := range []capture.Source{capture.SourceJSONPath, capture.SourceHeader, capture.SourceStatus, capture.SourceBodyRegex} {
+		if _, ok := byName[want]; !ok {
+			t.Errorf("CaptureSources() lacks %q", want)
+		}
+	}
+	if byName[capture.SourceStatus].UsesExpression || !byName[capture.SourceJSONPath].UsesExpression {
+		t.Errorf("UsesExpression flags are wrong: %+v", byName)
+	}
+
+	// The frontend reads these exact JSON keys.
+	out, _ := json.Marshal(sources[0])
+	for _, key := range []string{`"source":`, `"label":`, `"usesExpression":`, `"expressionHint":`, `"description":`, `"cliName":`} {
+		if !strings.Contains(string(out), key) {
+			t.Errorf("JSON %s lacks %s", out, key)
 		}
 	}
 }

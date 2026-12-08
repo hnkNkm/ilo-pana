@@ -73,6 +73,67 @@ export namespace assertion {
 
 }
 
+export namespace capture {
+	
+	export class Result {
+	    variable: string;
+	    ok: boolean;
+	    value: string;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Result(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.variable = source["variable"];
+	        this.ok = source["ok"];
+	        this.value = source["value"];
+	        this.message = source["message"];
+	    }
+	}
+	export class Rule {
+	    variable: string;
+	    source: string;
+	    expression?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Rule(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.variable = source["variable"];
+	        this.source = source["source"];
+	        this.expression = source["expression"];
+	    }
+	}
+	export class SourceInfo {
+	    source: string;
+	    label: string;
+	    usesExpression: boolean;
+	    expressionHint: string;
+	    description: string;
+	    cliName: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SourceInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.source = source["source"];
+	        this.label = source["label"];
+	        this.usesExpression = source["usesExpression"];
+	        this.expressionHint = source["expressionHint"];
+	        this.description = source["description"];
+	        this.cliName = source["cliName"];
+	    }
+	}
+
+}
+
 export namespace collection {
 	
 	export class SavedAuth {
@@ -631,6 +692,7 @@ export namespace service {
 	export class ExecuteResult {
 	    response?: response.ResponseData;
 	    assertions: assertion.Result[];
+	    captures: capture.Result[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ExecuteResult(source);
@@ -640,6 +702,7 @@ export namespace service {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.response = this.convertValues(source["response"], response.ResponseData);
 	        this.assertions = this.convertValues(source["assertions"], assertion.Result);
+	        this.captures = this.convertValues(source["captures"], capture.Result);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -674,6 +737,7 @@ export namespace service {
 	    environment: string;
 	    requestId: string;
 	    assertions: assertion.Rule[];
+	    captures: capture.Rule[];
 	    insecure: boolean;
 	    noFollow: boolean;
 	    maxRedirects: number;
@@ -697,6 +761,7 @@ export namespace service {
 	        this.environment = source["environment"];
 	        this.requestId = source["requestId"];
 	        this.assertions = this.convertValues(source["assertions"], assertion.Rule);
+	        this.captures = this.convertValues(source["captures"], capture.Rule);
 	        this.insecure = source["insecure"];
 	        this.noFollow = source["noFollow"];
 	        this.maxRedirects = source["maxRedirects"];

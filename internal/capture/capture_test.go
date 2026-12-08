@@ -161,3 +161,29 @@ func TestParseSpec(t *testing.T) {
 		}
 	}
 }
+
+func TestSources(t *testing.T) {
+	seen := map[Source]bool{}
+	for _, info := range Sources() {
+		seen[info.Source] = true
+		if info.Label == "" || info.Description == "" || info.CLIName == "" {
+			t.Errorf("incomplete source info: %+v", info)
+		}
+		if info.UsesExpression != (info.ExpressionHint != "") {
+			t.Errorf("%s: UsesExpression and ExpressionHint disagree: %+v", info.Source, info)
+		}
+		// Every advertised source works: its CLI name parses back to it.
+		spec := "X=" + info.CLIName
+		if info.UsesExpression {
+			spec += ":" + info.ExpressionHint
+		}
+		if rule, err := ParseSpec(spec); err != nil || rule.Source != info.Source {
+			t.Errorf("ParseSpec(%q) = %+v, %v", spec, rule, err)
+		}
+	}
+	for _, want := range []Source{SourceJSONPath, SourceHeader, SourceStatus, SourceBodyRegex} {
+		if !seen[want] {
+			t.Errorf("Sources() is missing %q", want)
+		}
+	}
+}

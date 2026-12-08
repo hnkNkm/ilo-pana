@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"ilo-pana/internal/assertion"
+	"ilo-pana/internal/capture"
 	"ilo-pana/internal/collection"
 	"ilo-pana/internal/curl"
 	"ilo-pana/internal/environment"
@@ -61,6 +62,13 @@ func (a *App) ExecuteRequest(params service.RequestParams) (*service.ExecuteResu
 // hard-codes them.
 func (a *App) AssertionKinds() []assertion.KindInfo {
 	return assertion.Kinds()
+}
+
+// CaptureSources lists the capture sources the backend supports (JSON path,
+// header, status, body regex) with labels, hints and descriptions, so the UI
+// never hard-codes them.
+func (a *App) CaptureSources() []capture.SourceInfo {
+	return capture.Sources()
 }
 
 // SensitiveHeaderRules returns which header names carry secrets, so the UI can
