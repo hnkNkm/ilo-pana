@@ -5,12 +5,26 @@ import type { AssertionResult } from './app-client';
 
 export const EMPTY_BODY_PLACEHOLDER = '(empty response body)';
 
-/** The subset of the backend response the panel needs. */
+export interface HeaderField {
+	name: string;
+	value: string;
+}
+
+/** The subset of the backend response (response.ResponseData) the panel needs. */
 export interface ResponseLike {
 	statusCode: number;
-	elapsedMs: number;
+	status: string;
+	proto: string;
+	url: string;
+	headers: HeaderField[];
+	contentType: string;
+	sizeBytes: number;
+	truncated: boolean;
 	body: string;
-	headers: Record<string, string>;
+	bodyBase64?: string;
+	isBinary: boolean;
+	elapsedMs: number;
+	warning?: string;
 }
 
 export type LastResult =
@@ -18,13 +32,26 @@ export type LastResult =
 	| {
 			kind: 'response';
 			statusCode: number;
-			elapsedMs: number;
-			/** The raw body exactly as received (used for copy, download and size). */
-			body: string;
-			/** One "Name: value" line per header. */
-			headers: string;
+			/** Status text as received, e.g. "200 OK". */
+			status: string;
+			proto: string;
+			/** The URL the response came from (after redirects). */
+			url: string;
+			/** Header fields in received order; repeated headers appear once per value. Values are unmasked. */
+			headers: HeaderField[];
 			/** Media type from the Content-Type header, without parameters ('' when absent). */
 			contentType: string;
+			/** Bytes received. With `truncated` the body was longer and this is the limit it was cut at. */
+			sizeBytes: number;
+			truncated: boolean;
+			/** The raw body text exactly as received ('' for binary content). */
+			body: string;
+			/** Base64 of the bytes of a binary body ('' for text). */
+			bodyBase64: string;
+			isBinary: boolean;
+			elapsedMs: number;
+			/** A note from the backend (e.g. undefined variables); '' when none. */
+			warning: string;
 			assertionResults: AssertionResult[];
 	  }
 	| { kind: 'error'; message: string }
@@ -34,12 +61,9 @@ export type LastResult =
 export const NO_RESULT: LastResult = { kind: 'none' };
 export const CANCELLED_RESULT: LastResult = { kind: 'cancelled' };
 
-/** The media type of the Content-Type header (case-insensitive name, parameters dropped). */
-export function mediaType(headers: Record<string, string> | undefined): string {
-	for (const [name, value] of Object.entries(headers ?? {})) {
-		if (name.toLowerCase() === 'content-type') return value.split(';')[0].trim().toLowerCase();
-	}
-	return '';
+/** The media type of a Content-Type header value (parameters dropped, lower case). */
+export function mediaType(contentType: string | undefined): string {
+	return (contentType ?? '').split(';')[0].trim().toLowerCase();
 }
 
 export interface DownloadInfo {
@@ -61,12 +85,18 @@ export function responseResult(data: ResponseLike, assertionResults: AssertionRe
 	return {
 		kind: 'response',
 		statusCode: data.statusCode,
-		elapsedMs: data.elapsedMs,
+		status: data.status,
+		proto: data.proto,
+		url: data.url,
+		headers: data.headers ?? [],
+		contentType: mediaType(data.contentType),
+		sizeBytes: data.sizeBytes,
+		truncated: data.truncated,
 		body: data.body,
-		headers: Object.entries(data.headers ?? {})
-			.map(([k, v]) => `${k}: ${v}`)
-			.join('\n'),
-		contentType: mediaType(data.headers),
+		bodyBase64: data.bodyBase64 ?? '',
+		isBinary: data.isBinary,
+		elapsedMs: data.elapsedMs,
+		warning: data.warning ?? '',
 		assertionResults,
 	};
 }

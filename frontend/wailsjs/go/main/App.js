@@ -81,3 +81,7 @@ export function SaveRequest(arg1, arg2) {
 export function SaveResponseToFile(arg1, arg2) {
   return window['go']['main']['App']['SaveResponseToFile'](arg1, arg2);
 }
+
+export function SensitiveHeaderRules() {
+  return window['go']['main']['App']['SensitiveHeaderRules']();
+}

@@ -4,6 +4,7 @@
 
 import {
 	assertionKinds,
+	sensitiveHeaderRules,
 	cancelRequest,
 	exportCollectionToFile,
 	openImportFile,
@@ -40,6 +41,7 @@ import {
 } from '../importers';
 import { collectionNameFromJson, wouldOverwriteRequest, wouldReplaceCollection } from '../collection-rules';
 import { notify } from '../notify';
+import { setSensitiveRules } from '../sensitive-headers';
 import { fromSavedRequest, type RequestDraft } from '../request-draft';
 import { draftHasBody } from '../request-rules';
 import { applyError, CANCELLED_RESULT, NO_RESULT, responseResult, type LastResult } from '../response-state';
@@ -207,6 +209,15 @@ export class AppState {
 		if (!confirmed) return;
 		this.history = [];
 		clearHistory(storage);
+	}
+
+	/** Aligns header masking with the backend's definition of sensitive headers. */
+	async refreshSensitiveHeaders() {
+		try {
+			setSensitiveRules(await sensitiveHeaderRules());
+		} catch {
+			// the built-in defaults mirror the backend list
+		}
 	}
 
 	async refreshAssertionKinds() {

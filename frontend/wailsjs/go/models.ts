@@ -369,11 +369,32 @@ export namespace main {
 
 export namespace response {
 	
+	export class Header {
+	    name: string;
+	    value: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Header(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.value = source["value"];
+	    }
+	}
 	export class ResponseData {
 	    statusCode: number;
 	    status: string;
-	    headers: Record<string, string>;
+	    proto: string;
+	    url: string;
+	    headers: Header[];
+	    contentType: string;
+	    sizeBytes: number;
+	    truncated: boolean;
 	    body: string;
+	    bodyBase64?: string;
+	    isBinary: boolean;
 	    elapsedMs: number;
 	    warning?: string;
 	
@@ -385,10 +406,54 @@ export namespace response {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.statusCode = source["statusCode"];
 	        this.status = source["status"];
-	        this.headers = source["headers"];
+	        this.proto = source["proto"];
+	        this.url = source["url"];
+	        this.headers = this.convertValues(source["headers"], Header);
+	        this.contentType = source["contentType"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.truncated = source["truncated"];
 	        this.body = source["body"];
+	        this.bodyBase64 = source["bodyBase64"];
+	        this.isBinary = source["isBinary"];
 	        this.elapsedMs = source["elapsedMs"];
 	        this.warning = source["warning"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
+export namespace sensitive {
+	
+	export class Rules {
+	    exact: string[];
+	    suffixes: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Rules(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.exact = source["exact"];
+	        this.suffixes = source["suffixes"];
 	    }
 	}
 

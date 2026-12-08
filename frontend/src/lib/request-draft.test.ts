@@ -110,11 +110,15 @@ describe('secrets policy', () => {
 		const masked = maskSensitiveHeaders([
 			{ key: 'Authorization', value: 'Bearer abc' },
 			{ key: 'X-API-Key', value: 'k' },
+			{ key: 'Proxy-Authorization', value: 'p' },
+			{ key: 'X-Refresh-Token', value: 't' },
 			{ key: 'X-Trace', value: 'keep' },
 		]);
 		expect(masked).toEqual([
 			{ key: 'Authorization', value: '' },
 			{ key: 'X-API-Key', value: '' },
+			{ key: 'Proxy-Authorization', value: '' },
+			{ key: 'X-Refresh-Token', value: '' },
 			{ key: 'X-Trace', value: 'keep' },
 		]);
 	});

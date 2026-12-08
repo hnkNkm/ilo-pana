@@ -111,6 +111,7 @@
 		void app.refreshCollections();
 		void app.refreshEnvironments();
 		void app.refreshAssertionKinds();
+		void app.refreshSensitiveHeaders();
 		return () => {
 			stopTheme();
 			window.removeEventListener('dragenter', handleDragEnter, true);

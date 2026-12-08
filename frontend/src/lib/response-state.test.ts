@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { applyError, CANCELLED_RESULT, displayBody, downloadInfo, mediaType, EMPTY_BODY_PLACEHOLDER, NO_RESULT, responseResult } from './response-state';
 
-const data = { statusCode: 204, elapsedMs: 12, body: '', headers: { 'Content-Type': 'text/plain', 'X-A': '1' } };
+const data = {
+	statusCode: 204,
+	status: '204 No Content',
+	proto: 'HTTP/1.1',
+	url: 'https://e.com/x',
+	elapsedMs: 12,
+	body: '',
+	sizeBytes: 0,
+	truncated: false,
+	isBinary: false,
+	contentType: 'text/plain; charset=utf-8',
+	headers: [
+		{ name: 'Content-Type', value: 'text/plain; charset=utf-8' },
+		{ name: 'Set-Cookie', value: 'a=1' },
+		{ name: 'Set-Cookie', value: 'b=2' },
+	],
+};
 
 describe('responseResult', () => {
 	it('keeps the raw body, even when empty', () => {
@@ -9,10 +25,24 @@ describe('responseResult', () => {
 		expect(r).toMatchObject({ kind: 'response', statusCode: 204, elapsedMs: 12, body: '' });
 	});
 
-	it('formats headers one per line and carries its own assertion results', () => {
+	it('keeps status text, protocol, final URL and size, and carries its own assertion results', () => {
 		const r = responseResult(data, []);
-		expect(r.kind === 'response' && r.headers).toBe('Content-Type: text/plain\nX-A: 1');
+		expect(r).toMatchObject({ status: '204 No Content', proto: 'HTTP/1.1', url: 'https://e.com/x', sizeBytes: 0, truncated: false, isBinary: false, bodyBase64: '', warning: '' });
 		expect(r.kind === 'response' && r.assertionResults).toEqual([]);
+	});
+
+	it('keeps repeated headers as separate fields, in order and unmasked', () => {
+		const r = responseResult(data, []);
+		expect(r.kind === 'response' && r.headers.map((h) => `${h.name}=${h.value}`)).toEqual([
+			'Content-Type=text/plain; charset=utf-8',
+			'Set-Cookie=a=1',
+			'Set-Cookie=b=2',
+		]);
+	});
+
+	it('carries binary bodies and warnings from the backend', () => {
+		const r = responseResult({ ...data, isBinary: true, bodyBase64: 'AQID', sizeBytes: 3, truncated: true, warning: 'undefined variables: X' }, []);
+		expect(r).toMatchObject({ isBinary: true, bodyBase64: 'AQID', sizeBytes: 3, truncated: true, warning: 'undefined variables: X' });
 	});
 });
 
@@ -45,15 +75,15 @@ describe('displayBody', () => {
 });
 
 describe('mediaType', () => {
-	it('reads Content-Type case-insensitively and drops parameters', () => {
-		expect(mediaType({ 'content-type': 'Application/JSON; charset=utf-8' })).toBe('application/json');
-		expect(mediaType({ 'Content-Type': 'text/html' })).toBe('text/html');
-		expect(mediaType({ 'X-Other': '1' })).toBe('');
+	it('drops parameters and lower-cases', () => {
+		expect(mediaType('Application/JSON; charset=utf-8')).toBe('application/json');
+		expect(mediaType('text/html')).toBe('text/html');
+		expect(mediaType('')).toBe('');
 		expect(mediaType(undefined)).toBe('');
 	});
 
 	it('is part of the response result', () => {
-		const r = responseResult({ ...data, headers: { 'Content-Type': 'text/plain; charset=x' } }, []);
+		const r = responseResult(data, []);
 		expect(r.kind === 'response' && r.contentType).toBe('text/plain');
 	});
 });

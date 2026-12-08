@@ -6,28 +6,6 @@ export function escapeHtml(s: string): string {
 	return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-/**
- * Pretty-prints a JSON string with simple syntax highlighting.
- * Output is HTML-escaped first so untrusted response content cannot inject
- * elements/scripts; the {@html} sink receives escaped text only.
- */
-export function formatJson(json: string): string {
-	if (!json) return '';
-	try {
-		const parsed = JSON.parse(json);
-		const formatted = JSON.stringify(parsed, null, 2);
-		const escaped = escapeHtml(formatted);
-		return escaped
-			.replace(/"([^"]+)":/g, '<span class="text-info">"$1"</span>:')
-			.replace(/:\s*"([^"]*)"/g, ': <span class="text-success">"$1"</span>')
-			.replace(/:\s*(-?\d+\.?\d*)/g, ': <span class="text-warning">$1</span>')
-			.replace(/:\s*(true|false)/g, ': <span class="text-violet">$1</span>')
-			.replace(/:\s*(null)/g, ': <span class="text-destructive">$1</span>');
-	} catch {
-		return escapeHtml(json);
-	}
-}
-
 /** Human-readable byte size, e.g. "457.57 KB". */
 export function formatBytes(bytes: number): string {
 	if (bytes === 0) return '0 B';

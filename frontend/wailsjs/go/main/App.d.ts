@@ -6,6 +6,7 @@ import {collection} from '../models';
 import {environment} from '../models';
 import {curl} from '../models';
 import {main} from '../models';
+import {sensitive} from '../models';
 
 export function AssertionKinds():Promise<Array<assertion.KindInfo>>;
 
@@ -46,3 +47,5 @@ export function SaveEnvironment(arg1:string,arg2:Record<string, string>):Promise
 export function SaveRequest(arg1:string,arg2:collection.SavedRequest):Promise<void>;
 
 export function SaveResponseToFile(arg1:string,arg2:string):Promise<string>;
+
+export function SensitiveHeaderRules():Promise<sensitive.Rules>;

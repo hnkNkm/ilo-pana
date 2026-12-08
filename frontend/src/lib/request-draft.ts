@@ -13,12 +13,13 @@
 //
 // Secrets policy:
 //   - History (automatic, localStorage): sensitive header values
-//     (Authorization, Cookie, Set-Cookie, X-API-Key, X-Auth-Token) are
-//     masked before serialization.
+//     (see sensitive-headers.ts, aligned with Go's internal/sensitive) are
+//     blanked before serialization.
 //   - Collections: headers are kept as-is because saving them is
 //     intentional.
 
 import { clampTimeoutSec } from './request-rules';
+import { isSensitiveHeader } from './sensitive-headers';
 
 // Version 2 added `auth`. Older entries (v1, or unversioned) load with
 // auth = none; deserializeDraft always returns the current version.
@@ -79,19 +80,9 @@ export interface RequestDraft {
 	assertions: DraftAssertion[];
 }
 
-const SENSITIVE_HEADERS = new Set([
-	'authorization',
-	'cookie',
-	'set-cookie',
-	'x-api-key',
-	'x-auth-token',
-]);
-
 /** Returns a copy of headers with sensitive values blanked out. */
 export function maskSensitiveHeaders(headers: DraftHeader[]): DraftHeader[] {
-	return headers.map((h) =>
-		SENSITIVE_HEADERS.has(h.key.trim().toLowerCase()) ? { key: h.key, value: '' } : h
-	);
+	return headers.map((h) => (isSensitiveHeader(h.key) ? { key: h.key, value: '' } : h));
 }
 
 /** A blank draft with defaults matching a fresh editor state. */

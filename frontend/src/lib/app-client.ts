@@ -23,6 +23,7 @@ import {
 	SaveEnvironment,
 	SaveRequest,
 	SaveResponseToFile,
+	SensitiveHeaderRules,
 } from '$wailsjs/go/main/App';
 import { ClipboardGetText, ClipboardSetText } from '$wailsjs/runtime/runtime';
 import { assertion, collection, config, curl, environment, response, service } from '$wailsjs/go/models';
@@ -133,6 +134,11 @@ export function toCurlParams(input: SendRequestInput): service.CurlParams {
 		environment: input.environment,
 		variables: input.variables,
 	});
+}
+
+/** Which header names carry secrets (the single list lives in Go). */
+export async function sensitiveHeaderRules(): Promise<{ exact: string[]; suffixes: string[] }> {
+	return SensitiveHeaderRules();
 }
 
 /** The assertion kinds the backend supports, with descriptions. */

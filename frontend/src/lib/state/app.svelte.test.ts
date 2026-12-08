@@ -8,6 +8,7 @@ vi.mock('../app-client', () => ({
 	sendRequest: vi.fn(),
 	cancelRequest: vi.fn(),
 	assertionKinds: vi.fn(),
+	sensitiveHeaderRules: vi.fn(),
 	readClipboard: vi.fn(),
 	writeClipboard: vi.fn(),
 	openImportFile: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('../app-client', () => ({
 
 import * as client from '../app-client';
 import { notify } from '../notify';
+import { isSensitiveHeader, resetSensitiveRules } from '../sensitive-headers';
 import { confirm } from './confirm.svelte';
 import { AppState } from './app.svelte';
 import { RequestState } from './request.svelte';
@@ -429,6 +431,21 @@ describe('cancellation', () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe('sensitive header rules', () => {
+	it('come from the backend; a failure keeps the built-in defaults', async () => {
+		vi.mocked(client.sensitiveHeaderRules).mockResolvedValueOnce({ exact: ['x-custom'], suffixes: [] });
+		await app.refreshSensitiveHeaders();
+		expect(isSensitiveHeader('X-Custom')).toBe(true);
+		expect(isSensitiveHeader('Authorization')).toBe(false);
+
+		resetSensitiveRules();
+		vi.mocked(client.sensitiveHeaderRules).mockRejectedValueOnce(new Error('offline'));
+		await app.refreshSensitiveHeaders();
+		expect(isSensitiveHeader('Authorization')).toBe(true);
+		expect(notify.error).not.toHaveBeenCalled();
 	});
 });
 
