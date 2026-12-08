@@ -7,6 +7,8 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
 //go:embed all:frontend/dist
@@ -18,13 +20,20 @@ func main() {
 
 	// Create application with options
 	err := wails.Run(&options.App{
-		Title:  "ilo-pana",
-		Width:  1024,
-		Height: 768,
+		Title:     "ilo-pana",
+		Width:     1024,
+		Height:    768,
+		MinWidth:  900,
+		MinHeight: 600,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
-		BackgroundColour: &options.RGBA{R: 27, G: 38, B: 54, A: 1},
+		// Shown until the webview paints. Opaque white matches the light theme
+		// (the default before a saved preference is applied) so a light UI never
+		// flashes dark; the native frame follows the system appearance.
+		BackgroundColour: &options.RGBA{R: 255, G: 255, B: 255, A: 255},
+		Mac:              &mac.Options{Appearance: mac.DefaultAppearance},
+		Windows:          &windows.Options{Theme: windows.SystemDefault},
 		OnStartup:        app.startup,
 		Bind: []interface{}{
 			app,
