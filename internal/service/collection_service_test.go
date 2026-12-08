@@ -2,12 +2,15 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"ilo-pana/internal/collection"
+	"ilo-pana/internal/jsonstore"
 )
 
 // failingCollectionStorage implements collection.Storage and fails every call.
@@ -17,8 +20,11 @@ func (f *failingCollectionStorage) Load(name string) (*collection.Collection, er
 	return nil, f.err
 }
 func (f *failingCollectionStorage) Save(c *collection.Collection) error { return f.err }
-func (f *failingCollectionStorage) Delete(name string) error            { return f.err }
-func (f *failingCollectionStorage) List() ([]string, error)             { return nil, f.err }
+func (f *failingCollectionStorage) Update(name string, fn func(*collection.Collection) (*collection.Collection, error)) error {
+	return f.err
+}
+func (f *failingCollectionStorage) Delete(name string) error { return f.err }
+func (f *failingCollectionStorage) List() ([]string, error)  { return nil, f.err }
 
 func newCollectionService(t *testing.T, now Clock) *CollectionService {
 	t.Helper()
@@ -92,8 +98,8 @@ func TestCollectionService_UpsertPreservesCreated(t *testing.T) {
 	}
 }
 
-func TestCollectionService_LoadOrCreateSharedByWriters(t *testing.T) {
-	// SaveRequest and the OpenAPI importer must share one load-or-create
+func TestCollectionService_ModifySharedByWriters(t *testing.T) {
+	// SaveRequest and the OpenAPI importer must share one load-or-create (Modify)
 	// path, so a collection created through one writer is never
 	// re-created (or its Created reset) by the other.
 	svc := newCollectionService(t, fixedClock(clockT1))
@@ -228,5 +234,100 @@ func TestCollectionService_StorageErrors(t *testing.T) {
 	}
 	if err := svc.Import(`{"name": "x"}`); !errors.Is(err, boom) {
 		t.Errorf("Import() error = %v, want %v", err, boom)
+	}
+}
+
+// Wails runs bound calls concurrently; every request saved concurrently into
+// one collection must survive, also through separate service/storage
+// instances that share a directory.
+func TestCollectionService_ConcurrentSaveRequestKeepsAll(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "collections")
+	const n = 40
+
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			svc := NewCollectionService(collection.NewFileStorage(dir), fixedClock(clockT1))
+			errs <- svc.SaveRequest("pokemon", collection.SavedRequest{
+				Name: fmt.Sprintf("r%02d", i), Method: "GET", URL: "u",
+			})
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("SaveRequest() error = %v", err)
+		}
+	}
+
+	c, err := NewCollectionService(collection.NewFileStorage(dir), fixedClock(clockT1)).Get("pokemon")
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if len(c.Requests) != n {
+		t.Errorf("requests = %d, want %d", len(c.Requests), n)
+	}
+}
+
+func TestCollectionService_ConcurrentSaveAndDelete(t *testing.T) {
+	svc := newCollectionService(t, fixedClock(clockT1))
+	for i := 0; i < 10; i++ {
+		if err := svc.SaveRequest("pokemon", collection.SavedRequest{Name: fmt.Sprintf("old%d", i), Method: "GET", URL: "u"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if err := svc.DeleteRequest("pokemon", fmt.Sprintf("old%d", i)); err != nil {
+				t.Errorf("DeleteRequest() error = %v", err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if err := svc.SaveRequest("pokemon", collection.SavedRequest{Name: fmt.Sprintf("new%d", i), Method: "GET", URL: "u"}); err != nil {
+				t.Errorf("SaveRequest() error = %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	c, err := svc.Get("pokemon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Requests) != 10 {
+		t.Errorf("requests = %d, want 10 (all old deleted, all new kept)", len(c.Requests))
+	}
+	for _, r := range c.Requests {
+		if !strings.HasPrefix(r.Name, "new") {
+			t.Errorf("unexpected leftover request %q", r.Name)
+		}
+	}
+}
+
+func TestCollectionService_RejectsCollidingNames(t *testing.T) {
+	svc := newCollectionService(t, fixedClock(clockT1))
+	req := collection.SavedRequest{Name: "r1", Method: "GET", URL: "u"}
+
+	if err := svc.SaveRequest("a/b", req); !errors.Is(err, jsonstore.ErrInvalidName) {
+		t.Errorf(`SaveRequest("a/b") error = %v, want ErrInvalidName`, err)
+	}
+	if err := svc.SaveRequest("dev", req); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SaveRequest("Dev", req); !errors.Is(err, jsonstore.ErrNameConflict) {
+		t.Errorf(`SaveRequest("Dev") error = %v, want ErrNameConflict`, err)
+	}
+	if err := svc.Import(`{"name": "a:b"}`); !errors.Is(err, jsonstore.ErrInvalidName) {
+		t.Errorf("Import() with unsafe name error = %v, want ErrInvalidName", err)
+	}
+	if names, _ := svc.List(); len(names) != 1 || names[0] != "dev" {
+		t.Errorf("List() = %v, want [dev]", names)
 	}
 }

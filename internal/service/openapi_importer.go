@@ -34,24 +34,23 @@ func (i *OpenAPIImporter) Import(content, collectionName string) (int, error) {
 		return 0, fmt.Errorf("collection name is required")
 	}
 
-	c, err := i.collections.LoadOrCreate(collectionName)
-	if err != nil {
-		return 0, err
-	}
 	now := i.now()
-	for _, ep := range doc.Endpoints {
-		c.Upsert(collection.SavedRequest{
-			Name:      ep.Name,
-			Method:    ep.Method,
-			URL:       ep.URL,
-			Headers:   ep.Headers,
-			Body:      ep.Body,
-			Variables: ep.Variables,
-			Created:   now,
-			Updated:   now,
-		})
-	}
-	if err := i.collections.Save(c); err != nil {
+	err = i.collections.Modify(collectionName, func(c *collection.Collection) error {
+		for _, ep := range doc.Endpoints {
+			c.Upsert(collection.SavedRequest{
+				Name:      ep.Name,
+				Method:    ep.Method,
+				URL:       ep.URL,
+				Headers:   ep.Headers,
+				Body:      ep.Body,
+				Variables: ep.Variables,
+				Created:   now,
+				Updated:   now,
+			})
+		}
+		return nil
+	})
+	if err != nil {
 		return 0, err
 	}
 	return len(doc.Endpoints), nil

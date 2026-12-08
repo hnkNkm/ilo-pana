@@ -12,6 +12,10 @@ import (
 type Storage interface {
 	Load(name string) (*Environment, error)
 	Save(e *Environment) error
+	// Update atomically read-modify-writes the environment stored under
+	// name. fn receives nil when it does not exist yet; see
+	// jsonstore.Store.Update.
+	Update(name string, fn func(*Environment) (*Environment, error)) error
 	Delete(name string) error
 	List() ([]string, error)
 }
@@ -55,6 +59,11 @@ func (fs *FileStorage) Save(e *Environment) error {
 		return errors.New("environment name is required")
 	}
 	return fs.store.Save(e.Name, e)
+}
+
+// Update performs a serialized read-modify-write of the named environment.
+func (fs *FileStorage) Update(name string, fn func(*Environment) (*Environment, error)) error {
+	return fs.store.Update(name, fn)
 }
 
 // Delete removes an environment file.

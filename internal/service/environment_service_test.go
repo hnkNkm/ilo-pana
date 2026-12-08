@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"ilo-pana/internal/environment"
+	"ilo-pana/internal/jsonstore"
 )
 
 // failingEnvironmentStorage implements environment.Storage and fails every call.
@@ -16,8 +17,11 @@ func (f *failingEnvironmentStorage) Load(name string) (*environment.Environment,
 	return nil, f.err
 }
 func (f *failingEnvironmentStorage) Save(e *environment.Environment) error { return f.err }
-func (f *failingEnvironmentStorage) Delete(name string) error              { return f.err }
-func (f *failingEnvironmentStorage) List() ([]string, error)               { return nil, f.err }
+func (f *failingEnvironmentStorage) Update(name string, fn func(*environment.Environment) (*environment.Environment, error)) error {
+	return f.err
+}
+func (f *failingEnvironmentStorage) Delete(name string) error { return f.err }
+func (f *failingEnvironmentStorage) List() ([]string, error)  { return nil, f.err }
 
 func newEnvironmentService(t *testing.T, now Clock) *EnvironmentService {
 	t.Helper()
@@ -124,5 +128,18 @@ func TestEnvironmentService_StorageErrors(t *testing.T) {
 	}
 	if err := svc.Delete("dev"); !errors.Is(err, boom) {
 		t.Errorf("Delete() error = %v, want %v", err, boom)
+	}
+}
+
+func TestEnvironmentService_RejectsCollidingNames(t *testing.T) {
+	svc := newEnvironmentService(t, fixedClock(clockT1))
+	if err := svc.Save("a/b", nil); !errors.Is(err, jsonstore.ErrInvalidName) {
+		t.Errorf(`Save("a/b") error = %v, want ErrInvalidName`, err)
+	}
+	if err := svc.Save("dev", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Save("Dev", nil); !errors.Is(err, jsonstore.ErrNameConflict) {
+		t.Errorf(`Save("Dev") error = %v, want ErrNameConflict`, err)
 	}
 }

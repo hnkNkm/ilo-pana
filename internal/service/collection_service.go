@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"ilo-pana/internal/collection"
+	"ilo-pana/internal/jsonstore"
 )
 
 // CollectionService manages named collections of saved requests.
@@ -25,37 +26,33 @@ func (s *CollectionService) SaveRequest(collectionName string, req collection.Sa
 	if req.Name == "" {
 		return fmt.Errorf("request name is required")
 	}
-	c, err := s.LoadOrCreate(collectionName)
-	if err != nil {
-		return err
-	}
-	now := s.now()
-	req.Updated = now
-	c.Upsert(req)
-	return s.Save(c)
+	req.Updated = s.now()
+	return s.Modify(collectionName, func(c *collection.Collection) error {
+		c.Upsert(req)
+		return nil
+	})
 }
 
-// LoadOrCreate loads a collection or creates one (stamped with the current
-// time) when it does not exist yet. It is shared by all write paths so the
-// load-or-create + timestamp logic lives in exactly one place.
-func (s *CollectionService) LoadOrCreate(name string) (*collection.Collection, error) {
-	c, err := s.storage.Load(name)
-	if err != nil {
-		if !collection.IsNotExist(err) {
+// Modify applies fn to the named collection as one atomic read-modify-write,
+// creating the collection (stamped with the current time) when it does not
+// exist yet, and stamps Updated on success. All write paths that change an
+// existing collection go through it so concurrent callers never lose each
+// other's changes and the create + timestamp logic lives in one place.
+func (s *CollectionService) Modify(name string, fn func(*collection.Collection) error) error {
+	return s.storage.Update(name, func(c *collection.Collection) (*collection.Collection, error) {
+		now := s.now()
+		if c == nil {
+			c = &collection.Collection{Name: name, Created: now}
+		}
+		if c.Created.IsZero() {
+			c.Created = now
+		}
+		if err := fn(c); err != nil {
 			return nil, err
 		}
-		c = &collection.Collection{Name: name, Created: s.now()}
-	}
-	if c.Created.IsZero() {
-		c.Created = s.now()
-	}
-	return c, nil
-}
-
-// Save stamps the collection with the current time and persists it.
-func (s *CollectionService) Save(c *collection.Collection) error {
-	c.Updated = s.now()
-	return s.storage.Save(c)
+		c.Updated = now
+		return c, nil
+	})
 }
 
 // List returns the names of all collections.
@@ -70,14 +67,16 @@ func (s *CollectionService) Get(name string) (*collection.Collection, error) {
 
 // DeleteRequest removes a request from a collection.
 func (s *CollectionService) DeleteRequest(collectionName, requestName string) error {
-	c, err := s.storage.Load(collectionName)
-	if err != nil {
-		return err
-	}
-	if !c.Remove(requestName) {
-		return fmt.Errorf("request %q not found in collection %q", requestName, collectionName)
-	}
-	return s.Save(c)
+	return s.storage.Update(collectionName, func(c *collection.Collection) (*collection.Collection, error) {
+		if c == nil {
+			return nil, fmt.Errorf("collection %q: %w", collectionName, jsonstore.ErrNotFound)
+		}
+		if !c.Remove(requestName) {
+			return nil, fmt.Errorf("request %q not found in collection %q", requestName, collectionName)
+		}
+		c.Updated = s.now()
+		return c, nil
+	})
 }
 
 // DeleteCollection removes a collection entirely.

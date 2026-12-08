@@ -1,10 +1,12 @@
 package collection
 
 import (
-	"os"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"ilo-pana/internal/jsonstore"
 )
 
 func tempDir(t *testing.T) string {
@@ -114,21 +116,32 @@ func TestFileStorageDelete(t *testing.T) {
 	}
 }
 
-func TestFileStorageSanitizesNames(t *testing.T) {
+func TestFileStorageRejectsUnsafeNames(t *testing.T) {
 	fs := NewFileStorage(tempDir(t))
-	c := &Collection{Name: "a/b:c"}
-	if err := fs.Save(c); err != nil {
-		t.Fatalf("Save failed: %v", err)
+	for _, name := range []string{"a/b:c", "../evil", ".."} {
+		if err := fs.Save(&Collection{Name: name}); !errors.Is(err, jsonstore.ErrInvalidName) {
+			t.Errorf("Save(%q) error = %v, want ErrInvalidName", name, err)
+		}
 	}
-	files, err := os.ReadDir(fs.Dir())
+	if names, _ := fs.List(); len(names) != 0 {
+		t.Fatalf("nothing should have been written, got %v", names)
+	}
+}
+
+func TestFileStorageUpdate(t *testing.T) {
+	fs := NewFileStorage(tempDir(t))
+	err := fs.Update("api", func(c *Collection) (*Collection, error) {
+		if c != nil {
+			t.Errorf("existing = %+v, want nil", c)
+		}
+		return &Collection{Name: "api", Requests: []SavedRequest{testRequest("one")}}, nil
+	})
 	if err != nil {
-		t.Fatalf("ReadDir failed: %v", err)
+		t.Fatalf("Update failed: %v", err)
 	}
-	if len(files) != 1 {
-		t.Fatalf("expected 1 file, got %d", len(files))
-	}
-	if files[0].Name() != "a_b_c.json" {
-		t.Fatalf("expected sanitized filename a_b_c.json, got %s", files[0].Name())
+	got, err := fs.Load("api")
+	if err != nil || len(got.Requests) != 1 {
+		t.Fatalf("Load = %+v, %v", got, err)
 	}
 }
 

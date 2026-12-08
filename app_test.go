@@ -472,6 +472,9 @@ components:
 	})
 
 	t.Run("import_without_name_uses_title", func(t *testing.T) {
+		// Fresh app: "Petstore" would otherwise collide (case-only) with the
+		// "petstore" collection created above.
+		app := newTestApp(t)
 		if _, err := app.ImportOpenAPI(spec, ""); err != nil {
 			t.Fatalf("ImportOpenAPI() without collection name error = %v", err)
 		}

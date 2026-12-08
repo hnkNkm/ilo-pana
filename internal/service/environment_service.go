@@ -24,23 +24,21 @@ func (s *EnvironmentService) Save(name string, vars map[string]string) error {
 		return fmt.Errorf("environment name is required")
 	}
 
-	e, err := s.storage.Load(name)
-	if err != nil {
-		if !environment.IsNotExist(err) {
-			return err
-		}
-		e = &environment.Environment{Name: name, Created: s.now()}
-	}
-	now := s.now()
-	if e.Created.IsZero() {
-		e.Created = now
-	}
 	if vars == nil {
 		vars = make(map[string]string)
 	}
-	e.Variables = vars
-	e.Updated = now
-	return s.storage.Save(e)
+	return s.storage.Update(name, func(e *environment.Environment) (*environment.Environment, error) {
+		now := s.now()
+		if e == nil {
+			e = &environment.Environment{Name: name, Created: now}
+		}
+		if e.Created.IsZero() {
+			e.Created = now
+		}
+		e.Variables = vars
+		e.Updated = now
+		return e, nil
+	})
 }
 
 // List returns the names of all environments.

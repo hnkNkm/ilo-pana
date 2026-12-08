@@ -1,9 +1,12 @@
 package environment
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"ilo-pana/internal/jsonstore"
 )
 
 func newTestStorage(t *testing.T) *FileStorage {
@@ -98,12 +101,12 @@ func TestDelete(t *testing.T) {
 	}
 }
 
-func TestSanitizedName(t *testing.T) {
+func TestRejectsUnsafeNames(t *testing.T) {
 	fs := newTestStorage(t)
 	dir := fs.Dir()
 
-	if err := fs.Save(&Environment{Name: "../evil"}); err != nil {
-		t.Fatalf("Save with dangerous name failed: %v", err)
+	if err := fs.Save(&Environment{Name: "../evil"}); !errors.Is(err, jsonstore.ErrInvalidName) {
+		t.Fatalf("Save with dangerous name error = %v, want ErrInvalidName", err)
 	}
 	// Must not escape the storage directory
 	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "evil.json")); err == nil {
@@ -113,8 +116,8 @@ func TestSanitizedName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List failed: %v", err)
 	}
-	if len(names) != 1 || names[0] != "__evil" {
-		t.Fatalf("expected sanitized name %q, got %v", "__evil", names)
+	if len(names) != 0 {
+		t.Fatalf("nothing should have been written, got %v", names)
 	}
 }
 

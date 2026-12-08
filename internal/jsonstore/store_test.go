@@ -242,3 +242,72 @@ func TestListMissingDirDoesNotCreateIt(t *testing.T) {
 		t.Errorf("List created the directory (stat err = %v)", err)
 	}
 }
+
+func TestValidateName(t *testing.T) {
+	valid := []string{"plain", "with space", "dots.in.name", "über", "a-b_c", strings.Repeat("x", MaxNameLength)}
+	for _, n := range valid {
+		if err := ValidateName(n); err != nil {
+			t.Errorf("ValidateName(%q) = %v, want nil", n, err)
+		}
+	}
+	invalid := []string{"", ".", "..", "a/b", "a:b", `a\b`, "a..b", "~x", "a*b", "a?b", `a"b`, "a<b", "a>b", "a|b",
+		"nul\x00", "tab\t", strings.Repeat("x", MaxNameLength+1)}
+	for _, n := range invalid {
+		if err := ValidateName(n); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("ValidateName(%q) = %v, want ErrInvalidName", n, err)
+		}
+	}
+}
+
+func TestSaveRejectsInvalidNamesWithoutWriting(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.Save("a/b", &item{Name: "a/b"}); !errors.Is(err, ErrInvalidName) {
+		t.Fatalf("Save(a/b) error = %v, want ErrInvalidName", err)
+	}
+	err := s.Update("a:b", func(*item) (*item, error) { t.Error("fn must not run"); return &item{}, nil })
+	if !errors.Is(err, ErrInvalidName) {
+		t.Fatalf("Update(a:b) error = %v, want ErrInvalidName", err)
+	}
+	if names, _ := s.List(); len(names) != 0 {
+		t.Errorf("List = %v, want nothing written", names)
+	}
+}
+
+func TestSaveRejectsCaseOnlyDifference(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.Save("dev", &item{Name: "dev", Value: 1}); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	if err := s.Save("Dev", &item{Name: "Dev", Value: 2}); !errors.Is(err, ErrNameConflict) {
+		t.Fatalf("Save(Dev) error = %v, want ErrNameConflict", err)
+	}
+	// Rewriting the exact existing name is still fine.
+	if err := s.Save("dev", &item{Name: "dev", Value: 3}); err != nil {
+		t.Fatalf("Save(dev) again failed: %v", err)
+	}
+	loaded, _ := s.Load("dev")
+	if loaded.Value != 3 {
+		t.Errorf("Value = %d, want 3", loaded.Value)
+	}
+}
+
+func TestLegacySanitizedFilesStillLoad(t *testing.T) {
+	s := newTestStore(t)
+	if err := os.MkdirAll(s.Dir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// A file written by an older version for the name "a/b".
+	if err := os.WriteFile(filepath.Join(s.Dir(), "a_b.json"), []byte(`{"name":"a/b","value":7}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := s.Load("a_b")
+	if err != nil || loaded.Value != 7 {
+		t.Fatalf("Load(a_b) = %+v, %v", loaded, err)
+	}
+	if err := s.Update("a_b", func(cur *item) (*item, error) { cur.Value++; return cur, nil }); err != nil {
+		t.Fatalf("Update(a_b) failed: %v", err)
+	}
+	if err := s.Delete("a_b"); err != nil {
+		t.Fatalf("Delete(a_b) failed: %v", err)
+	}
+}

@@ -12,6 +12,9 @@ import (
 type Storage interface {
 	Load(name string) (*Collection, error)
 	Save(c *Collection) error
+	// Update atomically read-modify-writes the collection stored under name.
+	// fn receives nil when it does not exist yet; see jsonstore.Store.Update.
+	Update(name string, fn func(*Collection) (*Collection, error)) error
 	Delete(name string) error
 	List() ([]string, error)
 }
@@ -55,6 +58,11 @@ func (fs *FileStorage) Save(c *Collection) error {
 		return errors.New("collection name is required")
 	}
 	return fs.store.Save(c.Name, c)
+}
+
+// Update performs a serialized read-modify-write of the named collection.
+func (fs *FileStorage) Update(name string, fn func(*Collection) (*Collection, error)) error {
+	return fs.store.Update(name, fn)
 }
 
 // Delete removes a collection file.

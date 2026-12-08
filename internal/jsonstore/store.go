@@ -17,6 +17,19 @@ import (
 // %w and test with errors.Is.
 var ErrNotFound = errors.New("not found")
 
+// ErrInvalidName is wrapped by errors for names that cannot be stored without
+// being altered by SanitizeName (or that are empty, reserved or too long).
+var ErrInvalidName = errors.New("invalid name")
+
+// ErrNameConflict is wrapped by errors for names that differ from an
+// existing entry only by case, which would silently share a file on
+// case-insensitive file systems.
+var ErrNameConflict = errors.New("name conflict")
+
+// MaxNameLength is the maximum length of a stored name in bytes. It keeps
+// "<name>.json" and the temp file name well under common 255-byte limits.
+const MaxNameLength = 128
+
 // Store persists typed objects as JSON files in a single directory.
 type Store[T any] struct {
 	dir  string
@@ -60,6 +73,9 @@ func (s *Store[T]) Load(name string) (*T, error) {
 func (s *Store[T]) Save(name string, obj *T) error {
 	unlock := s.lock()
 	defer unlock()
+	if err := s.checkWritable(name); err != nil {
+		return err
+	}
 	return s.write(name, obj)
 }
 
@@ -75,6 +91,9 @@ func (s *Store[T]) Save(name string, obj *T) error {
 func (s *Store[T]) Update(name string, fn func(*T) (*T, error)) error {
 	unlock := s.lock()
 	defer unlock()
+	if err := s.checkWritable(name); err != nil {
+		return err
+	}
 
 	cur, err := s.Load(name)
 	if err != nil {
@@ -91,6 +110,41 @@ func (s *Store[T]) Update(name string, fn func(*T) (*T, error)) error {
 		return nil
 	}
 	return s.write(name, next)
+}
+
+// checkWritable rejects names that must not be written: invalid names, and
+// new names that differ only by case from an existing entry. Existing files
+// (including ones written before validation existed) stay loadable, and a
+// name that exactly matches an existing entry may always be rewritten. The
+// caller must hold the directory lock.
+func (s *Store[T]) checkWritable(name string) error {
+	if err := ValidateName(name); err != nil {
+		return fmt.Errorf("%s name %q: %w", s.kind, name, err)
+	}
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to list %ss: %w", s.kind, err)
+	}
+	conflict := ""
+	for _, entry := range entries {
+		base, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !ok || entry.IsDir() {
+			continue
+		}
+		if base == name {
+			return nil
+		}
+		if conflict == "" && strings.EqualFold(base, name) {
+			conflict = base
+		}
+	}
+	if conflict != "" {
+		return fmt.Errorf("%s name %q: %w: existing %s %q differs only by case", s.kind, name, ErrNameConflict, s.kind, conflict)
+	}
+	return nil
 }
 
 // write encodes obj to a unique temp file next to the target and renames it
@@ -188,9 +242,10 @@ func (s *Store[T]) List() ([]string, error) {
 	return names, nil
 }
 
-// path returns the full path for an object file. Sanitized names that collide
-// (e.g. "a/b" and "a:b" both become "a_b") silently share one file; callers
-// should validate names if that matters to them.
+// path returns the full path for an object file. Writes validate names first
+// (see ValidateName), so colliding names cannot be created; Load and Delete
+// still sanitize so that files written before validation existed stay
+// reachable.
 func (s *Store[T]) path(name string) string {
 	return filepath.Join(s.dir, SanitizeName(name)+".json")
 }
@@ -199,6 +254,30 @@ func (s *Store[T]) path(name string) string {
 func (s *Store[T]) ensureDir() error {
 	if err := os.MkdirAll(s.dir, 0700); err != nil {
 		return fmt.Errorf("failed to create %s directory: %w", s.kind, err)
+	}
+	return nil
+}
+
+// ValidateName reports whether name can be stored as-is. It rejects names
+// that SanitizeName would change (so distinct names never collapse onto one
+// file), empty, "." and ".." names, control characters and names longer than
+// MaxNameLength bytes. The returned error wraps ErrInvalidName.
+func ValidateName(name string) error {
+	switch {
+	case name == "":
+		return fmt.Errorf("%w: must not be empty", ErrInvalidName)
+	case name == "." || name == "..":
+		return fmt.Errorf("%w: %q is reserved", ErrInvalidName, name)
+	case len(name) > MaxNameLength:
+		return fmt.Errorf("%w: longer than %d bytes", ErrInvalidName, MaxNameLength)
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("%w: must not contain control characters", ErrInvalidName)
+		}
+	}
+	if SanitizeName(name) != name {
+		return fmt.Errorf(`%w: must not contain any of / \ .. ~ : * ? " < > |`, ErrInvalidName)
 	}
 	return nil
 }
