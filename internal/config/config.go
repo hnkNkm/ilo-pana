@@ -7,8 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"ilo-pana/internal/env"
 	"ilo-pana/internal/variables"
@@ -123,7 +125,9 @@ type cliFlags struct {
 	method         *string
 	headers        headerList
 	vars           varList
-	data           *string
+	bodyParts      []bodyPart
+	basicAuth      *string
+	bearer         *string
 	timeout        *time.Duration
 	verbose        *bool
 	envFile        *string
@@ -188,6 +192,12 @@ func (f *cliFlags) endedByDoubleDash(args []string, consumed int) bool {
 // The function is re-entrant: it can be called multiple times from the same
 // process without interfering with the global flag.CommandLine.
 func ParseWith(args []string, stderr io.Writer) (*Config, error) {
+	return ParseWithStdin(args, stderr, os.Stdin)
+}
+
+// ParseWithStdin is ParseWith with an explicit standard input, which `-d @-`
+// and friends read from.
+func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, error) {
 	flags := newFlags(stderr)
 	positionals, err := flags.parse(args)
 	if err != nil {
@@ -211,6 +221,18 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 	}
 	if *flags.timeout < 0 {
 		return nil, usageError(stderr, flags.fs, "invalid -timeout %s: must not be negative", *flags.timeout)
+	}
+
+	if *flags.basicAuth != "" && *flags.bearer != "" {
+		return nil, usageError(stderr, flags.fs, "-u and --oauth2-bearer cannot be combined")
+	}
+	reqBody, err := resolveBody(flags.bodyParts, stdin)
+	if err != nil {
+		var usage *bodyUsageError
+		if errors.As(err, &usage) {
+			return nil, usageError(stderr, flags.fs, "%s", usage.msg)
+		}
+		return nil, err
 	}
 
 	targetURL := positionals[0]
@@ -263,23 +285,41 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 		return nil, fmt.Errorf("failed to parse headers: %w", err)
 	}
 	expandedHeaders := expander.ExpandHeadersReport(parsedHeaders, undefined.Add)
-	expandedData := expander.ExpandReport(*flags.data, undefined.Add)
+	// Variables are expanded in text bodies; binary data is left alone.
+	expandedData := reqBody.Data
+	if utf8.ValidString(expandedData) {
+		expandedData = expander.ExpandReport(expandedData, undefined.Add)
+	}
+	expandedFields := expandFields(reqBody.Fields, func(s string) string { return expander.ExpandReport(s, undefined.Add) })
+	basic := expander.ExpandReport(*flags.basicAuth, undefined.Add)
+	bearer := expander.ExpandReport(*flags.bearer, undefined.Add)
 
 	for _, name := range undefined.Names() {
 		fmt.Fprintf(warn, "Warning: undefined variable: %s\n", name)
 	}
 
-	// Like curl, -d implies POST unless -X says otherwise, and the body gets
-	// a Content-Type unless one was given.
+	// Like curl, a body implies POST unless -X says otherwise, and a raw
+	// body gets a Content-Type unless one was given. (Form bodies get theirs
+	// when the request is built.)
 	method := strings.ToUpper(*flags.method)
 	if method == "" {
 		method = "GET"
-		if expandedData != "" {
+		if reqBody.Set {
 			method = "POST"
 		}
 	}
-	if expandedData != "" && !hasHeader(expandedHeaders, "Content-Type") {
-		expandedHeaders["Content-Type"] = defaultContentType(expandedData)
+	if reqBody.JSON {
+		setHeaderDefault(expandedHeaders, "Content-Type", "application/json")
+		setHeaderDefault(expandedHeaders, "Accept", "application/json")
+	} else if expandedData != "" {
+		setHeaderDefault(expandedHeaders, "Content-Type", defaultContentType(expandedData))
+	}
+	// An explicit -H Authorization wins over -u / --oauth2-bearer.
+	switch {
+	case *flags.basicAuth != "":
+		setHeaderDefault(expandedHeaders, "Authorization", basicAuth(basic))
+	case *flags.bearer != "":
+		setHeaderDefault(expandedHeaders, "Authorization", "Bearer "+bearer)
 	}
 
 	return &Config{
@@ -287,6 +327,8 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 		URL:            expandedURL,
 		Headers:        expandedHeaders,
 		Data:           expandedData,
+		BodyFormat:     reqBody.Format,
+		FormFields:     expandedFields,
 		Timeout:        *flags.timeout,
 		Verbose:        *flags.verbose,
 		Variables:      allVars,
@@ -309,6 +351,13 @@ func defaultContentType(body string) string {
 		return "application/json"
 	}
 	return "application/x-www-form-urlencoded"
+}
+
+// setHeaderDefault sets a header unless one with that name (any case) exists.
+func setHeaderDefault(headers map[string]string, name, value string) {
+	if !hasHeader(headers, name) {
+		headers[name] = value
+	}
 }
 
 // hasHeader reports whether headers contains name (case-insensitive).
@@ -350,7 +399,8 @@ func newFlags(output io.Writer) *cliFlags {
 		include:        new(bool),
 		output:         new(string),
 		method:         fs.String("X", "", "HTTP method: "+strings.Join(Methods, ", ")+" (default GET, or POST when -d is given)"),
-		data:           fs.String("d", "", "Request body data. Sets Content-Type to application/json when the body is valid JSON, else application/x-www-form-urlencoded, unless -H gives one"),
+		basicAuth:      fs.String("u", "", "Basic authentication as user:password (or just user for an empty password)"),
+		bearer:         fs.String("oauth2-bearer", "", "Send TOKEN as an Authorization: Bearer header"),
 		timeout:        fs.Duration("timeout", 30*time.Second, "Request timeout (0 = none)"),
 		verbose:        fs.Bool("v", false, "Verbose: show secrets in headers unmasked and the timing breakdown"),
 		envFile:        fs.String("env-file", "", "Path to environment file; must exist (default: ./.env if it exists)"),
@@ -362,6 +412,12 @@ func newFlags(output io.Writer) *cliFlags {
 		timing:         fs.Bool("timing", false, "Show a timing breakdown (DNS, connect, TLS, first byte, download, total); also shown with -v"),
 		version:        fs.Bool("version", false, "Print version information and exit"),
 	}
+	fs.Var(bodyFlag{&f.bodyParts, partData}, "d", "Request body data; repeatable (joined with '&'). @file reads a file and strips newlines, @- reads stdin. Sets Content-Type to application/json when the body is valid JSON, else application/x-www-form-urlencoded, unless -H gives one")
+	fs.Var(bodyFlag{&f.bodyParts, partBinary}, "data-binary", "Like -d, but @file and @- are sent verbatim (newlines kept)")
+	fs.Var(bodyFlag{&f.bodyParts, partRaw}, "data-raw", "Like -d, but without any @ handling")
+	fs.Var(bodyFlag{&f.bodyParts, partJSON}, "json", "Send DATA (or @file) as the body with Content-Type and Accept application/json; implies POST")
+	fs.Var(bodyFlag{&f.bodyParts, partForm}, "F", "Multipart form field key=value or key=@path[;type=MIME][;filename=NAME]; repeatable; implies POST")
+	fs.Var(bodyFlag{&f.bodyParts, partURLEncode}, "data-urlencode", "URL-encoded form field name=content or name@file; repeatable; implies POST")
 	fs.BoolVar(f.silent, "s", false, "Silent: no request/response details, warnings or timing on stderr (errors are still shown)")
 	fs.BoolVar(f.silent, "silent", false, "Same as -s")
 	fs.BoolVar(f.include, "i", false, "Include the status line and response headers in stdout, before the body")
@@ -399,6 +455,15 @@ func printUsage(output io.Writer, fs *flag.FlagSet) {
 	fmt.Fprintf(output, "  ilo-pana https://api.example.com/users\n\n")
 	fmt.Fprintf(output, "  # POST request with JSON data (-d implies POST)\n")
 	fmt.Fprintf(output, "  ilo-pana -d '{\"name\":\"test\"}' https://api.example.com/users\n\n")
+	fmt.Fprintf(output, "  # Body from a file or stdin, JSON shortcut, form uploads\n")
+	fmt.Fprintf(output, "  ilo-pana -d @body.json https://api.example.com/users\n")
+	fmt.Fprintf(output, "  echo '{\"a\":1}' | ilo-pana --data-binary @- https://api.example.com/users\n")
+	fmt.Fprintf(output, "  ilo-pana --json '{\"name\":\"test\"}' https://api.example.com/users\n")
+	fmt.Fprintf(output, "  ilo-pana -F name=test -F 'avatar=@me.png;type=image/png' https://api.example.com/upload\n")
+	fmt.Fprintf(output, "  ilo-pana --data-urlencode 'q=a b&c' https://api.example.com/search\n\n")
+	fmt.Fprintf(output, "  # Authentication\n")
+	fmt.Fprintf(output, "  ilo-pana -u alice:secret https://api.example.com/me\n")
+	fmt.Fprintf(output, "  ilo-pana --oauth2-bearer \"$TOKEN\" https://api.example.com/me\n\n")
 	fmt.Fprintf(output, "  # Multiple headers\n")
 	fmt.Fprintf(output, "  ilo-pana -H 'Authorization: Bearer token' -H 'Accept: application/json' https://api.example.com/protected\n\n")
 	fmt.Fprintf(output, "  # With variables\n")

@@ -12,8 +12,12 @@ import (
 )
 
 func runCLI(args ...string) (code int, stdout, stderr string) {
+	return runCLIWithStdin("", args...)
+}
+
+func runCLIWithStdin(stdin string, args ...string) (code int, stdout, stderr string) {
 	var out, errb strings.Builder
-	code = run(args, &out, &errb)
+	code = run(args, strings.NewReader(stdin), &out, &errb)
 	return code, out.String(), errb.String()
 }
 
@@ -158,5 +162,71 @@ func TestRun_UsageDocumentsExitCodesAndOutput(t *testing.T) {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("usage missing %q:\n%s", want, stdout)
 		}
+	}
+}
+
+func TestRun_BodyOptionsReachTheServer(t *testing.T) {
+	type seen struct {
+		method, ctype, accept, body, user, pass, fileName, fileBody, field string
+	}
+	var got seen
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = seen{method: r.Method, ctype: r.Header.Get("Content-Type"), accept: r.Header.Get("Accept")}
+		got.user, got.pass, _ = r.BasicAuth()
+		if strings.HasPrefix(got.ctype, "multipart/form-data") {
+			if err := r.ParseMultipartForm(1 << 20); err == nil {
+				got.field = r.FormValue("name")
+				if f, h, err := r.FormFile("doc"); err == nil {
+					b, _ := io.ReadAll(f)
+					got.fileName, got.fileBody = h.Filename, string(b)
+				}
+			}
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		got.body = string(b)
+	}))
+	defer srv.Close()
+	env := emptyEnvFile(t)
+
+	// stdin body, curl-style newline stripping does not apply to --data-binary
+	if code, _, stderr := runCLIWithStdin("{\"from\":\"stdin\"}\n", "-s", "-env-file", env, "--data-binary", "@-", srv.URL); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got.method != "POST" || got.body != "{\"from\":\"stdin\"}\n" || got.ctype != "application/json" {
+		t.Errorf("stdin body: %+v", got)
+	}
+
+	// --json and -u
+	if code, _, stderr := runCLI("-s", "-env-file", env, "-u", "alice:pw", "--json", `{"a":1}`, srv.URL); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got.method != "POST" || got.ctype != "application/json" || got.accept != "application/json" || got.user != "alice" || got.pass != "pw" {
+		t.Errorf("--json/-u: %+v", got)
+	}
+
+	// urlencoded
+	if code, _, stderr := runCLI("-s", "-env-file", env, "--data-urlencode", "q=a b&c", srv.URL); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got.ctype != "application/x-www-form-urlencoded" || got.body != "q=a+b%26c" {
+		t.Errorf("--data-urlencode: %+v", got)
+	}
+
+	// multipart with a file
+	doc := filepath.Join(t.TempDir(), "doc.txt")
+	if err := os.WriteFile(doc, []byte("file body"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runCLI("-s", "-env-file", env, "-F", "name=ann", "-F", "doc=@"+doc+";filename=renamed.txt", srv.URL); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got.field != "ann" || got.fileName != "renamed.txt" || got.fileBody != "file body" {
+		t.Errorf("multipart: %+v", got)
+	}
+
+	// conflicting body flags: usage error, exit 2
+	if code, _, stderr := runCLI("-env-file", env, "-d", "a=1", "-F", "k=v", srv.URL); code != 2 || !strings.Contains(stderr, "conflicting body options") {
+		t.Errorf("conflict: exit %d, stderr %q", code, stderr)
 	}
 }

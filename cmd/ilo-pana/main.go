@@ -22,13 +22,13 @@ var (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 // run executes the CLI and returns the process exit code (see
 // client.ExitCode and the usage text): 0 on success, 2 on invalid
 // command-line arguments, otherwise the code of the failure.
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// Check if this is a subcommand
 	if len(args) > 0 {
 		switch args[0] {
@@ -42,7 +42,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// Parse command-line flags and configuration
-	cfg, err := config.ParseWith(args, stderr)
+	cfg, err := config.ParseWithStdin(args, stderr, stdin)
 	if err != nil {
 		switch {
 		case errors.Is(err, config.ErrHelp):
