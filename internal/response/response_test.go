@@ -131,3 +131,78 @@ func TestResponseDataJSONShape(t *testing.T) {
 		t.Errorf("empty optional fields should be omitted: %s", out)
 	}
 }
+
+func TestParseCookies(t *testing.T) {
+	headers := []Header{
+		{Name: "Content-Type", Value: "text/plain"},
+		{Name: "Set-Cookie", Value: "sid=abc123; Path=/; Domain=example.com; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Max-Age=3600; Secure; HttpOnly; SameSite=Lax"},
+		{Name: "Set-Cookie", Value: "theme=dark"},
+		{Name: "set-cookie", Value: "gone=; Max-Age=-1; SameSite=None"},
+		{Name: "Set-Cookie", Value: "strict=1; SameSite=Strict"},
+		{Name: "Set-Cookie", Value: "=nameless"},
+	}
+	got := ParseCookies(headers)
+	if len(got) != 4 {
+		t.Fatalf("parsed %d cookies, want 4 (the nameless one is skipped): %+v", len(got), got)
+	}
+	sid := got[0]
+	if sid.Name != "sid" || sid.Value != "abc123" || sid.Path != "/" || sid.Domain != "example.com" ||
+		sid.Expires != "2026-10-21T07:28:00Z" || sid.MaxAge != 3600 || !sid.Secure || !sid.HTTPOnly || sid.SameSite != "Lax" {
+		t.Errorf("sid = %+v", sid)
+	}
+	if !strings.HasPrefix(sid.Raw, "sid=abc123;") {
+		t.Errorf("Raw = %q", sid.Raw)
+	}
+	if theme := got[1]; theme.Name != "theme" || theme.Expires != "" || theme.SameSite != "" || theme.MaxAge != 0 || theme.Secure {
+		t.Errorf("theme = %+v", theme)
+	}
+	if gone := got[2]; gone.MaxAge >= 0 || gone.SameSite != "None" {
+		t.Errorf("gone = %+v", gone)
+	}
+	if got[3].SameSite != "Strict" {
+		t.Errorf("strict = %+v", got[3])
+	}
+	if len(ParseCookies(nil)) != 0 {
+		t.Error("no headers means no cookies")
+	}
+}
+
+func TestBuildCarriesTimingRequestRedirectsAndCookies(t *testing.T) {
+	data := Build(Parts{
+		StatusCode: 200,
+		Headers:    []Header{{Name: "Set-Cookie", Value: "a=1"}},
+		Timing:     Timing{DNSMs: 1.5, TotalMs: 10},
+		Request:    SentRequest{Method: "POST", URL: "https://e.com/x", Headers: []Header{{Name: "Authorization", Value: "Bearer t"}}, BodySize: 3, Body: "abc"},
+		Redirects:  []Hop{{Method: "GET", URL: "https://e.com/a", StatusCode: 302}},
+	})
+	if data.Timing.DNSMs != 1.5 || data.Request.Method != "POST" || data.Request.Headers[0].Value != "Bearer t" ||
+		len(data.Redirects) != 1 || data.Redirects[0].StatusCode != 302 || len(data.Cookies) != 1 || data.Cookies[0].Name != "a" {
+		t.Errorf("data = %+v", data)
+	}
+
+	empty := Build(Parts{})
+	out, _ := json.Marshal(empty)
+	for _, want := range []string{`"redirects":[]`, `"cookies":[]`, `"request":{"method":"","url":"","headers":[]`, `"timing":{"dnsMs":0`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("JSON %s lacks %s", out, want)
+		}
+	}
+}
+
+func TestMillisAndBodyText(t *testing.T) {
+	if got := Millis(1234567 * time.Nanosecond); got != 1.2 {
+		t.Errorf("Millis(1.234567ms) = %v, want 1.2", got)
+	}
+	if got := Millis(0); got != 0 {
+		t.Errorf("Millis(0) = %v", got)
+	}
+	if text, bin := BodyText([]byte("abc"), false); text != "abc" || bin {
+		t.Errorf("BodyText(text) = %q %v", text, bin)
+	}
+	if _, bin := BodyText([]byte{0xff, 0x00}, false); !bin {
+		t.Error("BodyText(binary) should report binary")
+	}
+	if _, bin := BodyText(append([]byte("ab"), 0xe2, 0x82), true); bin {
+		t.Error("a preview cut inside a character is still text")
+	}
+}
