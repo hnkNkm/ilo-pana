@@ -65,11 +65,23 @@ function literalEnd(s: string, i: number): number {
  * (kind and [start, end) offsets). Returns false for invalid JSON, in which
  * case tokens already reported must be discarded.
  */
-export function scanJson(s: string, onToken: (kind: TokenKind, start: number, end: number) => void): boolean {
+interface JsonErrorSink {
+	at: number;
+	message: string;
+}
+
+function scan(s: string, onToken: (kind: TokenKind, start: number, end: number) => void, error?: JsonErrorSink): boolean {
 	const stack: Ctx[] = [];
 	let expect: Expect = 'value';
 	let i = 0;
 	const n = s.length;
+	const fail = (at: number, message: string): false => {
+		if (error) {
+			error.at = at;
+			error.message = message;
+		}
+		return false;
+	};
 
 	// A value just ended: what may follow depends on the enclosing container.
 	const afterValue = (): Expect => (stack.length === 0 ? 'done' : 'commaOrEnd');
@@ -82,11 +94,11 @@ export function scanJson(s: string, onToken: (kind: TokenKind, start: number, en
 		}
 		const ch = s[i];
 
-		if (expect === 'done') return false;
+		if (expect === 'done') return fail(i, 'Unexpected content after the end of the JSON value');
 
 		if (expect === 'value' || expect === 'valueOrEnd') {
 			if (ch === '{' || ch === '[') {
-				if (stack.length >= MAX_DEPTH) return false;
+				if (stack.length >= MAX_DEPTH) return fail(i, 'Nested too deeply');
 				stack.push(ch === '{' ? 'o' : 'a');
 				onToken('open', i, i + 1);
 				expect = ch === '{' ? 'keyOrEnd' : 'valueOrEnd';
@@ -98,24 +110,24 @@ export function scanJson(s: string, onToken: (kind: TokenKind, start: number, en
 				i++;
 			} else if (ch === '"') {
 				const end = scanString(s, i);
-				if (end < 0) return false;
+				if (end < 0) return fail(i, 'Invalid string');
 				onToken('string', i, end);
 				expect = afterValue();
 				i = end;
 			} else if (ch === '-' || (c >= 0x30 && c <= 0x39)) {
 				NUMBER.lastIndex = i;
 				const m = NUMBER.exec(s);
-				if (!m) return false;
+				if (!m) return fail(i, 'Invalid number');
 				const end = i + m[0].length;
 				// "01", "1.", "1e" and friends leave a dangling character
 				const next = s.charCodeAt(end);
-				if ((next >= 0x30 && next <= 0x39) || next === 0x2e || next === 0x65 || next === 0x45 || next === 0x2b || next === 0x2d) return false;
+				if ((next >= 0x30 && next <= 0x39) || next === 0x2e || next === 0x65 || next === 0x45 || next === 0x2b || next === 0x2d) return fail(i, 'Invalid number');
 				onToken('number', i, end);
 				expect = afterValue();
 				i = end;
 			} else {
 				const end = literalEnd(s, i);
-				if (end < 0) return false;
+				if (end < 0) return fail(i, `Unexpected "${ch}"`);
 				onToken('literal', i, end);
 				expect = afterValue();
 				i = end;
@@ -131,18 +143,18 @@ export function scanJson(s: string, onToken: (kind: TokenKind, start: number, en
 				i++;
 			} else if (ch === '"') {
 				const end = scanString(s, i);
-				if (end < 0) return false;
+				if (end < 0) return fail(i, 'Invalid string');
 				onToken('key', i, end);
 				expect = 'colon';
 				i = end;
 			} else {
-				return false;
+				return fail(i, 'Expected a property name in double quotes');
 			}
 			continue;
 		}
 
 		if (expect === 'colon') {
-			if (ch !== ':') return false;
+			if (ch !== ':') return fail(i, 'Expected \':\' after the property name');
 			onToken('colon', i, i + 1);
 			expect = 'value';
 			i++;
@@ -161,10 +173,34 @@ export function scanJson(s: string, onToken: (kind: TokenKind, start: number, en
 			expect = afterValue();
 			i++;
 		} else {
-			return false;
+			return fail(i, 'Expected \',\' or a closing bracket');
 		}
 	}
-	return expect === 'done';
+	return expect === 'done' || fail(n, n === 0 || s.trim() === '' ? 'Nothing to parse: the text is empty' : 'Unexpected end of input');
+}
+
+export function scanJson(s: string, onToken: (kind: TokenKind, start: number, end: number) => void): boolean {
+	return scan(s, onToken);
+}
+
+export interface JsonError {
+	message: string;
+	/** Offset of the problem in the text, and its 1-based line and column. */
+	offset: number;
+	line: number;
+	column: number;
+}
+
+/** What is wrong with `s` as JSON and where, or null when it is valid JSON. */
+export function jsonError(s: string): JsonError | null {
+	const sink: JsonErrorSink = { at: 0, message: '' };
+	if (scan(s, () => {}, sink)) return null;
+	const at = Math.min(sink.at, s.length);
+	const before = s.slice(0, at);
+	const lastNewline = before.lastIndexOf('\n');
+	let line = 1;
+	for (let i = before.indexOf('\n'); i >= 0; i = before.indexOf('\n', i + 1)) line++;
+	return { message: sink.message, offset: at, line, column: at - lastNewline };
 }
 
 const CLASS_BY_KIND: Partial<Record<TokenKind, string>> = {

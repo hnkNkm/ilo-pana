@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatJsonText, hasLossyNumbers, looksLikeJson, scanJson } from './json-format';
+import { formatJsonText, hasLossyNumbers, jsonError, looksLikeJson, scanJson } from './json-format';
 
 const text = (raw: string) => formatJsonText(raw);
 
@@ -162,5 +162,40 @@ describe('looksLikeJson', () => {
 		expect(looksLikeJson('text/html', '<html>')).toBe(false);
 		expect(looksLikeJson('', '')).toBe(false);
 		expect(looksLikeJson('', '"just a string"')).toBe(false);
+	});
+});
+
+describe('jsonError', () => {
+	it('is null for valid JSON of any shape', () => {
+		for (const text of ['{}', '[1, 2]', '"x"', ' 1 ', 'null', '{"a":{"b":[true,false,null]}}']) {
+			expect(jsonError(text), text).toBeNull();
+		}
+	});
+
+	it('reports the line and column of the first problem', () => {
+		const text = '{\n  "a": 1,\n  "b": ,\n  "c": 3\n}';
+		expect(jsonError(text)).toMatchObject({ line: 3, column: 8, message: 'Unexpected ","' });
+	});
+
+	it('names the common mistakes', () => {
+		expect(jsonError('{"a":1,}')).toMatchObject({ message: 'Expected a property name in double quotes', column: 8 });
+		expect(jsonError("{'a':1}")).toMatchObject({ message: 'Expected a property name in double quotes', column: 2 });
+		expect(jsonError('{"a" 1}')).toMatchObject({ message: "Expected ':' after the property name" });
+		expect(jsonError('[1 2]')).toMatchObject({ message: "Expected ',' or a closing bracket", column: 4 });
+		expect(jsonError('{"a":1} x')).toMatchObject({ message: 'Unexpected content after the end of the JSON value', column: 9 });
+		expect(jsonError('[01]')).toMatchObject({ message: 'Invalid number' });
+		expect(jsonError('["a\nb"]')).toMatchObject({ message: 'Invalid string' });
+	});
+
+	it('reports truncation at the end of the text', () => {
+		expect(jsonError('{"a":')).toMatchObject({ message: 'Unexpected end of input', line: 1, column: 6 });
+		expect(jsonError('')).toMatchObject({ message: 'Nothing to parse: the text is empty' });
+		expect(jsonError('  \n ')).toMatchObject({ message: 'Nothing to parse: the text is empty' });
+	});
+
+	it('agrees with formatJsonText about validity', () => {
+		for (const text of ['{"a":1}', '{"a":}', '[', '[1,]', 'tru', 'true']) {
+			expect(jsonError(text) === null, text).toBe(formatJsonText(text) !== null);
+		}
 	});
 });
