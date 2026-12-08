@@ -2,6 +2,7 @@
 package client
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"time"
@@ -58,11 +59,12 @@ type executionResult struct {
 }
 
 // prepareRequest builds the HTTP request and applies session headers.
-func (c *Client) prepareRequest() (*http.Request, error) {
+func (c *Client) prepareRequest(ctx context.Context) (*http.Request, error) {
 	req, err := request.Build(c.config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build request: %w", err)
 	}
+	req = req.WithContext(ctx)
 	if c.session != nil {
 		c.session.ApplyToRequest(req)
 		if c.config.SessionHeaders {
@@ -94,7 +96,13 @@ func (c *Client) doRequest(req *http.Request) (*executionResult, error) {
 
 // Execute performs the HTTP request and handles the response
 func (c *Client) Execute() error {
-	req, err := c.prepareRequest()
+	return c.ExecuteContext(context.Background())
+}
+
+// ExecuteContext is Execute with cancellation: cancelling ctx aborts the
+// request, including a response body that is still being read.
+func (c *Client) ExecuteContext(ctx context.Context) error {
+	req, err := c.prepareRequest(ctx)
 	if err != nil {
 		return err
 	}
@@ -129,7 +137,13 @@ func (c *Client) Execute() error {
 
 // ExecuteForGUI performs the HTTP request and returns structured response data for GUI
 func (c *Client) ExecuteForGUI() (*response.ResponseData, error) {
-	req, err := c.prepareRequest()
+	return c.ExecuteForGUIContext(context.Background())
+}
+
+// ExecuteForGUIContext is ExecuteForGUI with cancellation: cancelling ctx
+// aborts the request, including a response body that is still being read.
+func (c *Client) ExecuteForGUIContext(ctx context.Context) (*response.ResponseData, error) {
+	req, err := c.prepareRequest(ctx)
 	if err != nil {
 		return nil, err
 	}
