@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"ilo-pana/internal/collection"
 	"ilo-pana/internal/jsonstore"
@@ -61,8 +60,8 @@ func TestCollectionService_StampsTimestamps(t *testing.T) {
 	if !got.Updated.Equal(clockT1) {
 		t.Errorf("request Updated = %v, want %v", got.Updated, clockT1)
 	}
-	if !got.Created.IsZero() {
-		t.Errorf("new request Created = %v, want zero (preserved on upsert)", got.Created)
+	if !got.Created.Equal(clockT1) {
+		t.Errorf("new request Created = %v, want %v", got.Created, clockT1)
 	}
 }
 
@@ -91,11 +90,73 @@ func TestCollectionService_UpsertPreservesCreated(t *testing.T) {
 		t.Errorf("collection Updated = %v, want %v", c.Updated, clockT2)
 	}
 	got, _ := c.Find("get-pikachu")
-	if !got.Created.IsZero() {
-		t.Errorf("request Created not preserved: %v, want %v (original was zero)", got.Created, time.Time{})
+	if !got.Created.Equal(clockT1) {
+		t.Errorf("request Created not preserved: %v, want %v", got.Created, clockT1)
 	}
 	if !got.Updated.Equal(clockT2) || got.Method != "POST" {
 		t.Errorf("request not replaced: updated=%v method=%s", got.Updated, got.Method)
+	}
+}
+
+func TestCollectionService_SaveRequestIgnoresClientCreatedForNewRequest(t *testing.T) {
+	svc := newCollectionService(t, fixedClock(clockT1))
+	req := collection.SavedRequest{Name: "r", Method: "GET", URL: "u", Created: clockT2.AddDate(1, 0, 0)}
+	if err := svc.SaveRequest("api", req); err != nil {
+		t.Fatalf("SaveRequest() error = %v", err)
+	}
+	c, _ := svc.Get("api")
+	got, _ := c.Find("r")
+	if !got.Created.Equal(clockT1) {
+		t.Errorf("Created = %v, want service clock %v", got.Created, clockT1)
+	}
+}
+
+func TestCollectionService_SaveRequestKeepsZeroCreatedOfOldRequest(t *testing.T) {
+	// A request stored before Created was recorded stays loadable and is not
+	// given a made-up creation time when it is saved again.
+	storage := collection.NewFileStorage(filepath.Join(t.TempDir(), "collections"))
+	old := &collection.Collection{
+		Name:     "legacy",
+		Created:  clockT1,
+		Updated:  clockT1,
+		Requests: []collection.SavedRequest{{Name: "r", Method: "GET", URL: "u1"}},
+	}
+	if err := storage.Save(old); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	svc := NewCollectionService(storage, fixedClock(clockT2))
+	if err := svc.SaveRequest("legacy", collection.SavedRequest{Name: "r", Method: "GET", URL: "u2"}); err != nil {
+		t.Fatalf("SaveRequest() error = %v", err)
+	}
+	c, _ := svc.Get("legacy")
+	got, _ := c.Find("r")
+	if !got.Created.IsZero() || !got.Updated.Equal(clockT2) || got.URL != "u2" {
+		t.Errorf("request = created %v updated %v url %s, want zero/%v/u2", got.Created, got.Updated, got.URL, clockT2)
+	}
+}
+
+func TestCollectionService_ImportFillsMissingTimestamps(t *testing.T) {
+	svc := newCollectionService(t, fixedClock(clockT2))
+	data := `{"name":"shared","requests":[
+		{"name":"old","method":"GET","url":"u","created":"0001-01-01T00:00:00Z","updated":"0001-01-01T00:00:00Z"},
+		{"name":"dated","method":"GET","url":"u","created":"2026-01-02T03:04:05Z","updated":"2026-01-02T03:04:05Z"}]}`
+	if err := svc.Import(data); err != nil {
+		t.Fatalf("Import() error = %v", err)
+	}
+	c, err := svc.Get("shared")
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	if !c.Created.Equal(clockT2) || !c.Updated.Equal(clockT2) {
+		t.Errorf("collection stamps = %v/%v, want both %v", c.Created, c.Updated, clockT2)
+	}
+	old, _ := c.Find("old")
+	if !old.Created.Equal(clockT2) || !old.Updated.Equal(clockT2) {
+		t.Errorf("old request stamps = %v/%v, want both %v", old.Created, old.Updated, clockT2)
+	}
+	dated, _ := c.Find("dated")
+	if !dated.Created.Equal(clockT1) || !dated.Updated.Equal(clockT1) {
+		t.Errorf("dated request stamps = %v/%v, want both %v kept", dated.Created, dated.Updated, clockT1)
 	}
 }
 

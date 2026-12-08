@@ -18,7 +18,10 @@ func NewCollectionService(storage collection.Storage, now Clock) *CollectionServ
 	return &CollectionService{storage: storage, now: now}
 }
 
-// SaveRequest upserts a request into the named collection, creating it if needed.
+// SaveRequest upserts a request into the named collection, creating it if
+// needed. A new request is stamped Created; an existing one keeps its Created
+// (it stays zero for requests saved before it was recorded). Updated is
+// stamped on every save.
 func (s *CollectionService) SaveRequest(collectionName string, req collection.SavedRequest) error {
 	if collectionName == "" {
 		return fmt.Errorf("collection name is required")
@@ -26,8 +29,12 @@ func (s *CollectionService) SaveRequest(collectionName string, req collection.Sa
 	if req.Name == "" {
 		return fmt.Errorf("request name is required")
 	}
-	req.Updated = s.now()
 	return s.Modify(collectionName, func(c *collection.Collection) error {
+		now := s.now()
+		if _, exists := c.Find(req.Name); !exists {
+			req.Created = now
+		}
+		req.Updated = now
 		c.Upsert(req)
 		return nil
 	})
@@ -94,6 +101,7 @@ func (s *CollectionService) Export(name string) (string, error) {
 }
 
 // Import parses a JSON collection and saves it, replacing any existing one.
+// Timestamps missing from the data (files that predate them) are set to now.
 func (s *CollectionService) Import(data string) error {
 	c, err := collection.UnmarshalJSON(data)
 	if err != nil {
@@ -101,6 +109,21 @@ func (s *CollectionService) Import(data string) error {
 	}
 	if c.Name == "" {
 		return fmt.Errorf("collection JSON must include a name")
+	}
+	now := s.now()
+	if c.Created.IsZero() {
+		c.Created = now
+	}
+	if c.Updated.IsZero() {
+		c.Updated = now
+	}
+	for i := range c.Requests {
+		if c.Requests[i].Created.IsZero() {
+			c.Requests[i].Created = now
+		}
+		if c.Requests[i].Updated.IsZero() {
+			c.Requests[i].Updated = now
+		}
 	}
 	return s.storage.Save(c)
 }
