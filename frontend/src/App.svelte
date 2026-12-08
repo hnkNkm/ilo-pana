@@ -2,169 +2,26 @@
 	import './app.css';
 	import { onMount } from 'svelte';
 	import { Card, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import RequestEditor, { type RequestEditorHandle } from '$lib/components/RequestEditor.svelte';
+	import RequestEditor from '$lib/components/RequestEditor.svelte';
 	import HistoryPanel from '$lib/components/HistoryPanel.svelte';
 	import CollectionsPanel from '$lib/components/CollectionsPanel.svelte';
 	import EnvironmentPanel from '$lib/components/EnvironmentPanel.svelte';
 	import ResponseViewer from '$lib/components/ResponseViewer.svelte';
-	import {
-		addHistoryEntry,
-		clearHistory,
-		loadHistory,
-		saveHistory,
-		type HistoryEntry,
-		type HistoryOutcome,
-	} from '$lib/history';
-	import { fromSavedRequest, type RequestDraft } from '$lib/request-draft';
-	import { extractErrorMessage } from '$lib/format';
-	import { applyError, NO_RESULT, responseResult, type LastResult } from '$lib/response-state';
-	import {
-		deleteCollection,
-		deleteRequest,
-		exportCollection as exportCollectionToClipboard,
-		getCollection,
-		listCollections,
-		listEnvironments,
-		type AssertionResult,
-		type Collection,
-		type ResponseData,
-		type SavedRequest,
-	} from '$lib/app-client';
+	import { app } from '$lib/state/app.svelte';
 
-	// ---- Request editor handle (snapshot/apply/send) ------------------------
-	let requestEditor = $state<RequestEditorHandle>();
-
-	// ---- Response state -----------------------------------------------------
-	let lastResult = $state<LastResult>(NO_RESULT);
-	let isLoading = $state(false);
-
-	// ---- Shared state -------------------------------------------------------
-	let environmentName = $state(''); // selected environment ('' = none)
-	let environments = $state<Array<string>>([]);
-	let savedCollections = $state<Collection[]>([]);
-	let collectionError = $state('');
-	let collectionMessage = $state('');
-	let activeMethod = $state('GET');
-
-	// ---- History (persisted in localStorage) --------------------------------
-	let history = $state<HistoryEntry[]>(loadHistory(localStorage));
-	const historyUrls = $derived([...new Set(history.map((h) => h.url))]);
-
-	// Records the request exactly as it was when Send was pressed, whether or
-	// not a response arrived.
-	function recordHistory(draft: RequestDraft, outcome: HistoryOutcome) {
-		history = addHistoryEntry(history, draft, Date.now(), outcome);
-		saveHistory(history, localStorage);
-	}
-
-	function restoreRequest(entry: HistoryEntry) {
-		requestEditor?.applyDraft(entry);
-		lastResult = NO_RESULT;
-	}
-
-	function onClearHistory() {
-		history = [];
-		clearHistory(localStorage);
-	}
-
-	// ---- Response handling (from RequestEditor) -----------------------------
-	function onResponse(result: ResponseData, results: AssertionResult[]) {
-		lastResult = responseResult(result, results);
-	}
-
-	// ---- Keyboard shortcuts -------------------------------------------------
 	function handleKeydown(e: KeyboardEvent) {
 		if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
 			e.preventDefault();
-			if (!isLoading) requestEditor?.send();
+			void app.send();
 		}
 	}
 
 	onMount(() => {
 		window.addEventListener('keydown', handleKeydown);
-		refreshCollections();
-		refreshEnvironments();
+		void app.refreshCollections();
+		void app.refreshEnvironments();
 		return () => window.removeEventListener('keydown', handleKeydown);
 	});
-
-	// ---- Environments -------------------------------------------------------
-	async function refreshEnvironments() {
-		try {
-			const names = await listEnvironments();
-			environments = names;
-			if (environmentName && !names.includes(environmentName)) {
-				environmentName = '';
-			}
-		} catch {
-			// environments just won't load
-		}
-	}
-
-	// ---- Collections --------------------------------------------------------
-	async function refreshCollections() {
-		try {
-			const names = await listCollections();
-			const loaded = [];
-			for (const name of names) {
-				try {
-					loaded.push(await getCollection(name));
-				} catch {
-					// skip unreadable collection
-				}
-			}
-			savedCollections = loaded;
-		} catch (e) {
-			collectionError = extractErrorMessage(e);
-		}
-	}
-
-	function loadSavedRequest(c: Collection, req: SavedRequest) {
-		requestEditor?.applyDraft(fromSavedRequest(req));
-		lastResult = NO_RESULT;
-		collectionError = '';
-		collectionMessage = '';
-	}
-
-	async function removeSavedRequest(c: Collection, req: SavedRequest) {
-		collectionError = '';
-		collectionMessage = '';
-		try {
-			await deleteRequest(c.name, req.name);
-			if (c.requests.length === 1) {
-				await refreshCollections();
-			} else {
-				const fresh = await getCollection(c.name);
-				const idx = savedCollections.findIndex((s) => s.name === c.name);
-				if (idx >= 0) savedCollections[idx] = fresh;
-				savedCollections = savedCollections;
-			}
-		} catch (e) {
-			collectionError = extractErrorMessage(e);
-		}
-	}
-
-	async function removeCollection(c: Collection) {
-		collectionError = '';
-		collectionMessage = '';
-		try {
-			await deleteCollection(c.name);
-			await refreshCollections();
-		} catch (e) {
-			collectionError = extractErrorMessage(e);
-		}
-	}
-
-	async function exportCollection(c: Collection) {
-		collectionError = '';
-		collectionMessage = '';
-		try {
-			const json = await exportCollectionToClipboard(c.name);
-			await navigator.clipboard.writeText(json);
-			collectionMessage = `Exported "${c.name}" to clipboard.`;
-		} catch (e) {
-			collectionError = extractErrorMessage(e);
-		}
-	}
 </script>
 
 <main class="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-950 dark:to-slate-900 p-4">
@@ -186,54 +43,20 @@
 			</CardHeader>
 		</Card>
 
-		<!-- Request Section -->
-		<RequestEditor
-			bind:this={requestEditor}
-			{historyUrls}
-			{environments}
-			{environmentName}
-			{isLoading}
-			{collectionError}
-			{collectionMessage}
-			onresponse={onResponse}
-			onsent={recordHistory}
-			onerror={(m) => (lastResult = applyError(lastResult, m))}
-			onrequeststate={(l) => (isLoading = l)}
-			oncollectionchanged={refreshCollections}
-			oncollectionstatus={(e, m) => {
-				collectionError = e;
-				collectionMessage = m;
-			}}
-			onenvironmentchange={(n) => (environmentName = n)}
-			onmethodchange={(m) => (activeMethod = m)}
-		/>
+		<RequestEditor />
 
-		<!-- History Section -->
-		{#if history.length > 0}
-			<HistoryPanel {history} {activeMethod} onrestore={restoreRequest} onclear={onClearHistory} />
+		{#if app.history.length > 0}
+			<HistoryPanel />
 		{/if}
 
-		<!-- Collections Section -->
-		{#if savedCollections.length > 0}
-			<CollectionsPanel
-				collections={savedCollections}
-				onload={loadSavedRequest}
-				ondeleterequest={removeSavedRequest}
-				ondeletecollection={removeCollection}
-				onexport={exportCollection}
-			/>
+		{#if app.collections.length > 0}
+			<CollectionsPanel />
 		{/if}
 
-		<!-- Environments Section -->
-		<EnvironmentPanel
-			{environments}
-			{environmentName}
-			onuse={(n) => (environmentName = n)}
-			onchanged={refreshEnvironments}
-		/>
+		<EnvironmentPanel />
 
 		<!-- Response Section -->
-		<ResponseViewer result={lastResult} />
+		<ResponseViewer result={app.lastResult} />
 	</div>
 </main>
 

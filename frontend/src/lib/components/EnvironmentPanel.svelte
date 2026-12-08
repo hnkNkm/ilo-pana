@@ -7,19 +7,9 @@
 	import { extractErrorMessage } from '$lib/format';
 	import KeyValueTable from '$lib/components/KeyValueTable.svelte';
 	import { ensureRowIds, type KeyValueRow } from '$lib/rows';
+	import { app } from '$lib/state/app.svelte';
+	import { request } from '$lib/state/request.svelte';
 	import { deleteEnvironment, getEnvironment, saveEnvironment } from '$lib/app-client';
-
-	let {
-		environments,
-		environmentName,
-		onuse,
-		onchanged,
-	} = $props<{
-		environments: string[];
-		environmentName: string;
-		onuse?: (name: string) => void;
-		onchanged?: () => void;
-	}>();
 
 	let envName = $state('');
 	let envVars = $state<KeyValueRow[]>([]);
@@ -55,7 +45,7 @@
 		try {
 			await saveEnvironment(name, varsMap);
 			envMessage = `Saved environment "${name}".`;
-			onchanged?.();
+			void app.refreshEnvironments();
 		} catch (e) {
 			envError = extractErrorMessage(e);
 		}
@@ -70,7 +60,7 @@
 				envName = '';
 				envVars = [];
 			}
-			onchanged?.();
+			void app.refreshEnvironments();
 		} catch (e) {
 			envError = extractErrorMessage(e);
 		}
@@ -128,20 +118,20 @@
 		</div>
 
 		<!-- List -->
-		{#if environments.length > 0}
+		{#if app.environments.length > 0}
 			<ul class="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
-				{#each environments as name}
+				{#each app.environments as name}
 					<li class="flex items-center gap-2 px-3 py-2">
 						<span class="font-mono text-sm text-slate-700 dark:text-slate-200 flex-1">
 							{name}
-							{#if name === environmentName}
+							{#if name === request.environment}
 								<Badge variant="outline" class="ml-2 text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">active</Badge>
 							{/if}
 						</span>
 						<Button variant="ghost" size="sm" class="text-xs" onclick={() => loadEnvironmentForEdit(name)} title="Edit environment">
 							Edit
 						</Button>
-						<Button variant="ghost" size="sm" class="text-xs text-emerald-600 hover:text-emerald-700" onclick={() => onuse?.(name)} title="Use this environment for requests">
+						<Button variant="ghost" size="sm" class="text-xs text-emerald-600 hover:text-emerald-700" onclick={() => (request.environment = name)} title="Use this environment for requests">
 							Use
 						</Button>
 					</li>

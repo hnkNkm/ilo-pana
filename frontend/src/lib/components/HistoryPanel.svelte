@@ -3,19 +3,7 @@
 	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Clock } from '@lucide/svelte/icons';
 	import { getStatusColor, methodColorClass } from '$lib/format';
-	import type { HistoryEntry } from '$lib/history';
-
-	let {
-		history,
-		activeMethod,
-		onrestore,
-		onclear,
-	} = $props<{
-		history: HistoryEntry[];
-		activeMethod: string;
-		onrestore?: (entry: HistoryEntry) => void;
-		onclear?: () => void;
-	}>();
+	import { app } from '$lib/state/app.svelte';
 </script>
 
 <Card class="shadow-lg border-slate-200 dark:border-slate-800">
@@ -25,21 +13,21 @@
 				<Clock class="h-4 w-4 text-blue-600" />
 				History
 			</CardTitle>
-			<Button variant="outline" size="sm" onclick={onclear} class="text-xs">
+			<Button variant="outline" size="sm" onclick={() => app.clearHistory()} class="text-xs">
 				Clear
 			</Button>
 		</div>
 	</CardHeader>
 	<CardContent class="pt-4">
 		<ul class="divide-y divide-slate-200 dark:divide-slate-800">
-			{#each history as entry}
+			{#each app.history as entry}
 				<li>
 					<button
 						class="w-full flex items-center gap-3 px-2 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 rounded transition-colors"
-						onclick={() => onrestore?.(entry)}
+						onclick={() => app.restoreHistory(entry)}
 						title="Restore request"
 					>
-						<span class={`w-14 shrink-0 text-center text-xs font-bold py-0.5 rounded ${activeMethod === entry.method ? 'ring-2 ring-blue-400' : ''}`}>
+						<span class="w-14 shrink-0 text-center text-xs font-bold py-0.5 rounded">
 							<span class={methodColorClass(entry.method)}>
 								{entry.method}
 							</span>

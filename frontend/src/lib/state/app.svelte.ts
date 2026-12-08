@@ -206,8 +206,8 @@ export class AppState {
 		});
 	}
 
-	importOpenApi(content: string, collectionName: string) {
-		return this.runCollectionAction(() => importOpenApiDocument(content, collectionName), true);
+	importOpenApi(file: File, collectionName: string) {
+		return this.runCollectionAction(async () => importOpenApiDocument(await file.text(), collectionName), true);
 	}
 
 	removeSavedRequest(c: Collection, req: SavedRequest) {

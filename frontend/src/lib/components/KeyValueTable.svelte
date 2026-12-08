@@ -28,7 +28,7 @@
 		/** Small inline add button instead of the full-width one. */
 		compact?: boolean;
 		mono?: boolean;
-		/** Called after any change to the rows (edit, toggle, add, remove). */
+		/** Called after any change to the rows (edit, toggle or remove; adding a blank row changes nothing). */
 		onchange?: () => void;
 	} = $props();
 
@@ -36,7 +36,6 @@
 
 	function add() {
 		rows = [...rows, showEnabled ? { ...newKeyValueRow(), enabled: true } : newKeyValueRow()];
-		onchange?.();
 	}
 
 	function remove(id: string) {
