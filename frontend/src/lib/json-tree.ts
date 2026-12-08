@@ -22,6 +22,9 @@ export interface TreeEntry {
 	parent: number;
 	/** Index of the first entry after this entry's subtree. */
 	end: number;
+	/** 1-based position among its siblings and their count (for aria-posinset/aria-setsize). */
+	setPos: number;
+	setSize: number;
 }
 
 function isContainer(v: unknown): v is object {
@@ -66,6 +69,8 @@ export function flattenJson(root: unknown): TreeEntry[] {
 			isLeaf: true,
 			parent: -1,
 			end: 1,
+			setPos: 1,
+			setSize: 1,
 		});
 		return out;
 	}
@@ -99,6 +104,8 @@ export function flattenJson(root: unknown): TreeEntry[] {
 			isLeaf: leaf,
 			parent: frame.entryIndex,
 			end: index + 1,
+			setPos: i + 1,
+			setSize: frame.length,
 		});
 		if (!leaf) stack.push(openFrame(item as object, index, id, path, frame.depth + 1));
 	}

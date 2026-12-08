@@ -3,10 +3,12 @@
 	import BinaryBody from '$lib/components/BinaryBody.svelte';
 	import BodySearchBar from '$lib/components/BodySearchBar.svelte';
 	import JsonTree from '$lib/components/JsonTree.svelte';
+	import VirtualText from '$lib/components/VirtualText.svelte';
 	import { findMatches, highlightSegments, matchSummary, stepMatch, type SearchResult } from '$lib/body-search';
 	import { formatBytes } from '$lib/format';
 	import { formatJsonText, hasLossyNumbers, looksLikeJson } from '$lib/json-format';
 	import { displayBody, type LastResult } from '$lib/response-state';
+	import { LARGE_TEXT_LIMIT } from '$lib/text-rows';
 
 	type ResponseView = Extract<LastResult, { kind: 'response' }>;
 	let {
@@ -16,8 +18,6 @@
 		onsave,
 	} = $props<{ resp: ResponseView; searchOpen?: boolean; focusTick?: number; onsave: () => void }>();
 
-	// Above this size the pretty view skips syntax highlighting (fewer DOM nodes).
-	const HIGHLIGHT_LIMIT = 1_000_000;
 	const NO_MATCHES: SearchResult = { starts: [], length: 0, capped: false };
 
 	let mode = $state<'raw' | 'pretty' | 'tree'>('pretty');
@@ -28,7 +28,8 @@
 	const isImage = $derived(resp.contentType.startsWith('image/'));
 	// Only a cheap sniff runs up front; scanning/parsing happens lazily for the active view.
 	const jsonish = $derived(!resp.isBinary && !isImage && !resp.truncated && looksLikeJson(resp.contentType, resp.body));
-	const highlight = $derived(resp.body.length <= HIGHLIGHT_LIMIT);
+	// Above LARGE_TEXT_LIMIT bodies render in a windowed view without syntax colours.
+	const highlight = $derived(resp.body.length <= LARGE_TEXT_LIMIT);
 	const textView = $derived(!resp.isBinary && !isImage);
 	const searching = $derived(searchOpen && textView && query !== '' && !(jsonish && mode === 'tree'));
 
@@ -49,7 +50,7 @@
 	// The text the search runs over is the text on screen.
 	const shownText = $derived(jsonish && mode === 'pretty' && pretty != null ? pretty : resp.body);
 	const result = $derived(searching ? findMatches(shownText, query, caseSensitive) : NO_MATCHES);
-	const segments = $derived(searching ? highlightSegments(shownText, result) : []);
+	const segments = $derived(searching && shownText.length <= LARGE_TEXT_LIMIT ? highlightSegments(shownText, result) : []);
 	const position = $derived(Math.min(current, Math.max(0, result.starts.length - 1)));
 
 	let panel = $state<HTMLElement | null>(null);
@@ -81,7 +82,9 @@
 </script>
 
 {#snippet text(content: string)}
-	{#if searching}
+	{#if content.length > LARGE_TEXT_LIMIT}
+		<VirtualText text={content} {result} current={searching ? position : -1} label="Response body" />
+	{:else if searching}
 		<pre class={panelClass} bind:this={panel}>{#each segments as seg, i (i)}{#if seg.match >= 0}<mark
 						class="rounded-sm text-foreground {seg.match === position ? 'bg-warning text-warning-foreground' : 'bg-warning/30'}"
 						data-current={seg.match === position ? '' : undefined}>{seg.text}</mark>{:else}{seg.text}{/if}{/each}</pre>
