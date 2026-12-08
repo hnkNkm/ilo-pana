@@ -13,6 +13,7 @@
 	import { extractErrorMessage, formatBytes, getStatusColor } from '$lib/format';
 	import { notify } from '$lib/notify';
 	import { downloadInfo, type LastResult } from '$lib/response-state';
+	import { activeResponseTab } from '$lib/response-tabs';
 	import { isFindShortcut } from '$lib/shortcuts';
 	import { writeClipboard, type AssertionResult } from '$lib/app-client';
 	import { app } from '$lib/state/app.svelte';
@@ -50,7 +51,9 @@
 					: ''
 	);
 
-	let tab = $state('body');
+	let selectedTab = $state('body');
+	// The Captures trigger exists only for results with capture outcomes: resolve the selection against this result.
+	const tab = $derived(activeResponseTab(selectedTab, resp?.captures.length ?? 0));
 	let searchOpen = $state(false);
 	let focusTick = $state(0);
 
@@ -58,7 +61,7 @@
 	function onPaneKeydown(e: KeyboardEvent) {
 		if (!resp || !isFindShortcut(e)) return;
 		e.preventDefault();
-		tab = 'body';
+		selectedTab = 'body';
 		searchOpen = true;
 		focusTick++;
 	}
@@ -109,7 +112,7 @@
 			<p class="mb-2 text-xs text-warning" role="status">{resp.warning}</p>
 		{/if}
 
-		<Tabs bind:value={tab} class="min-h-0 flex-1 gap-0">
+		<Tabs bind:value={() => tab, (v) => (selectedTab = v)} class="min-h-0 flex-1 gap-0">
 			<TabsList class="grid w-full {resp.captures.length > 0 ? 'grid-cols-7' : 'grid-cols-6'}">
 				<TabsTrigger value="body">Body</TabsTrigger>
 				<TabsTrigger value="headers">
