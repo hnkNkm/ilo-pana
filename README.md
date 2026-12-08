@@ -1,232 +1,280 @@
-# ilo-pana 🔧
+# ilo-pana
 
-A simple and powerful HTTP API testing tool written in Go. The name "ilo-pana" means "good tool" in Toki Pona.
+ilo-pana ("good tool" in Toki Pana) is an HTTP API testing tool with two front ends over one shared core:
 
-## Features
+- a **command-line client** in the spirit of curl and HTTPie: pipe-friendly output, curl-compatible exit codes, response assertions for CI, sessions with cookies and request chaining;
+- a **desktop GUI** (Wails + Svelte) with collections, environments and importers.
 
-- 🚀 Fast and lightweight
-- 🎨 Colorized JSON output
-- 🔒 Automatic sensitive header masking
-- 📝 Support for all HTTP methods
-- ⚡ Multiple headers support
-- 🌐 Clean request/response formatting
-- 🔄 **NEW: Variable expansion with {{syntax}}**
-- 📁 **NEW: Environment file support (.env)**
-- 🍪 **NEW: Session management with cookies**
+Both send requests through the same Go code, so variables, sessions, redirects, masking of secrets and assertions behave the same way.
 
-## Installation
+## Install
 
-### Download Binary (Recommended)
+### CLI from GitHub Releases
 
-Download the latest release from [GitHub Releases](https://github.com/hnkNkm/ilo-pana/releases/latest).
+Download the archive for your platform from the [releases page](https://github.com/hnkNkm/ilo-pana/releases/latest), unpack it and put the `ilo-pana` binary on your `PATH`.
 
-#### macOS
+Archives are named `ilo-pana_<version>_<os>_<arch>`:
+
+| `<os>` | `<arch>` | format |
+|---|---|---|
+| `linux`, `macOS` | `x86_64`, `arm64` | `.tar.gz` |
+| `windows` | `x86_64`, `arm64` | `.zip` |
+
+Each release also has a `checksums.txt`.
+
 ```bash
-# Intel Mac
-curl -L https://github.com/hnkNkm/ilo-pana/releases/latest/download/ilo-pana_0.2.0_macOS_x86_64.tar.gz | tar xz
+tar xzf ilo-pana_<version>_macOS_arm64.tar.gz
 sudo mv ilo-pana /usr/local/bin/
-
-# Apple Silicon (M1/M2)
-curl -L https://github.com/hnkNkm/ilo-pana/releases/latest/download/ilo-pana_0.2.0_macOS_arm64.tar.gz | tar xz
-sudo mv ilo-pana /usr/local/bin/
+ilo-pana --version
 ```
 
-#### Linux
-```bash
-# x86_64
-curl -L https://github.com/hnkNkm/ilo-pana/releases/latest/download/ilo-pana_0.2.0_linux_x86_64.tar.gz | tar xz
-sudo mv ilo-pana /usr/local/bin/
+### Build from source
 
-# ARM64
-curl -L https://github.com/hnkNkm/ilo-pana/releases/latest/download/ilo-pana_0.2.0_linux_arm64.tar.gz | tar xz
-sudo mv ilo-pana /usr/local/bin/
-```
+`go install` is not available: the Go module is called `ilo-pana`, not a repository URL. Clone and build instead.
 
-#### Windows
-Download the Windows binary from [Releases page](https://github.com/hnkNkm/ilo-pana/releases/latest) and add it to your PATH.
-
-### Build from Source
-
-Requires Go 1.24 or later.
+Requirements: Go 1.26 or later (see `go.mod`). The desktop GUI additionally needs Node 22, pnpm and the [Wails](https://wails.io) CLI. `nix develop` provides all of them (see `flake.nix`).
 
 ```bash
-# Clone the repository
 git clone https://github.com/hnkNkm/ilo-pana.git
 cd ilo-pana
 
-# Build
-go build -o ilo-pana ./cmd/ilo-pana
+# CLI
+go build -o bin/ilo-pana ./cmd/ilo-pana
 
-# Or install to $GOPATH/bin
-go install ./cmd/ilo-pana
+# Desktop GUI
+cd frontend && pnpm install && cd ..
+wails build
 ```
 
-## Usage
+## Quick start
 
-### Simple GET request
 ```bash
+# GET (the response body goes to stdout, the exchange to stderr)
 ilo-pana https://api.example.com/users
+
+# POST JSON: -d implies POST and picks Content-Type for you
+ilo-pana -d '{"name":"Ada"}' https://api.example.com/users
+
+# Same thing with the JSON shortcut
+ilo-pana --json '{"name":"Ada"}' https://api.example.com/users
+
+# Use it in a pipe
+ilo-pana -s https://api.example.com/users | jq '.[0].name'
+
+# CI health check: fail on HTTP errors, check status, a field and the latency
+ilo-pana -s --fail \
+  --assert status_equals:200 \
+  --assert json_path_equals:status=ok \
+  --assert response_time_below:500 \
+  https://api.example.com/health
+
+# Log in, capture the token into a session, use it in the next request
+ilo-pana --session ci --capture TOKEN=json:access_token \
+  -d '{"user":"ada","password":"secret"}' https://api.example.com/login
+ilo-pana --session ci -H 'Authorization: Bearer {{TOKEN}}' https://api.example.com/me
 ```
 
-### POST with JSON data
+Flags may appear before and after the URL (`ilo-pana https://x.test -X PUT -d '{}'` works), `--` ends the flags, and anything left over after the URL is a usage error. The flags are Go-style: `-s` and `--silent` are the same.
+
+## CLI reference
+
+Run `ilo-pana --help` for the authoritative list.
+
+### Request
+
+| Flag | Description |
+|---|---|
+| `-X METHOD` | HTTP method: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, TRACE, CONNECT. Default GET, or POST when a body is given. |
+| `-H 'Name: value'` | Add a header; repeatable. A `Host` header sets the request's Host. Names are case-insensitive: when one repeats, the last wins (with a warning). |
+| `-timeout DURATION` | Whole-request timeout, e.g. `10s` (default `30s`, `0` = none). |
+
+### Body
+
+At most one of these families per request, otherwise it is a usage error. Any of them implies POST unless `-X` says otherwise.
+
+| Flag | Description |
+|---|---|
+| `-d DATA` | Request body; repeatable (parts are joined with `&`). `@file` reads a file with CR/LF removed, like curl; `@-` reads stdin. Sets `Content-Type` to `application/json` if the body is valid JSON, otherwise `application/x-www-form-urlencoded`, unless you pass `-H`. |
+| `--data-binary DATA` | Like `-d`, but `@file` and `@-` are sent verbatim. |
+| `--data-raw DATA` | Like `-d`, but without any `@` handling. |
+| `--json DATA` | Send `DATA` (or `@file`, `@-`) as the body with `Content-Type` and `Accept` set to `application/json`. Once only. |
+| `-F key=value` | Multipart form field; repeatable. Files: `-F 'avatar=@me.png;type=image/png;filename=face.png'`. |
+| `--data-urlencode name=content` | URL-encoded form field (`name@file` reads the value from a file); repeatable. |
+
+Variables are expanded in text bodies and form values, never in binary data or file content.
+
+### Authentication
+
+| Flag | Description |
+|---|---|
+| `-u user:password` | HTTP Basic (`-u user` sends an empty password). |
+| `--oauth2-bearer TOKEN` | Send `Authorization: Bearer TOKEN`. |
+
+An explicit `-H 'Authorization: ...'` wins over both.
+
+### Variables and environment files
+
+`{{NAME}}` in the URL, headers and body is replaced by a variable. An undefined variable stays literal and produces one warning per name. Precedence, highest first:
+
+1. `-var NAME=value` (repeatable)
+2. variables stored in the session (`--session`, see below)
+3. the env file: `--env-file FILE`, or `./.env` if it exists (`KEY=value` lines, `#` comments, quotes and `export` allowed)
+4. the process environment
+
+| Flag | Description |
+|---|---|
+| `-var NAME=value` | Set a variable; repeatable. |
+| `--env-file FILE` | Load variables from `FILE`. It must exist; the implicit `./.env` is optional. |
+
+### Sessions and capture
+
+A session is a named file that keeps cookies, saved headers and captured variables between runs.
+
+| Flag | Description |
+|---|---|
+| `--session NAME` | Use (and update) the session `NAME`. It is created on first use. A corrupt session file is an error, not silently replaced. |
+| `--session-new` | Reset the session before use: discard its cookies, headers and variables. |
+| `--session-save-headers` | Also store the `-H` headers of this request in the session and send them with later requests. |
+| `--session-dir DIR` | Directory for session files (default `~/.ilo-pana/sessions`). |
+| `--capture NAME=SOURCE:EXPR` | Take a value from the response; repeatable. |
+
+Cookies are recorded for every response, including redirect hops, honour `Max-Age`/`Expires`, and host-only cookies stay host-only.
+
+`--capture` sources:
+
+| Spec | Captures |
+|---|---|
+| `NAME=json:PATH` | A value from the JSON body (see JSON paths below). Numbers keep their exact text, strings are unquoted, objects and arrays are compact JSON. |
+| `NAME=header:Header-Name` | The first value of a response header (case-insensitive). |
+| `NAME=status` | The status code. |
+| `NAME=regex:PATTERN` | Group 1 of a Go (RE2) regular expression on the body, or the whole match if it has no group. |
+
+Captures run for every HTTP status. With `--session` the values are stored in the session and usable as `{{NAME}}` by later requests that use the same session; without it they are only printed. Each captured value is printed on stderr, masked if the name looks secret (`token`, `secret`, `password`, `key`, `credential`) unless `-v`. A capture that finds nothing makes the command exit with 1 after printing the response, so a script stops at a broken chain.
+
+Manage sessions with the `session` subcommand (it always uses the default directory):
+
 ```bash
-ilo-pana -X POST -d '{"name":"John","email":"john@example.com"}' https://api.example.com/users
-```
-
-### Multiple headers
-```bash
-ilo-pana -H 'Authorization: Bearer token' -H 'Accept: application/json' https://api.example.com/protected
-```
-
-### With timeout
-```bash
-ilo-pana -timeout 10s https://slow-api.example.com
-```
-
-### Verbose mode (show sensitive headers)
-```bash
-ilo-pana -v -H 'X-API-Key: secret' https://api.example.com
-```
-
-### Using variables
-```bash
-# Command-line variables
-ilo-pana -var BASE_URL=https://api.example.com -var TOKEN=abc123 \
-  -H "Authorization: Bearer {{TOKEN}}" "{{BASE_URL}}/users"
-
-# Environment file
-ilo-pana --env-file .env.dev "{{BASE_URL}}/api/{{VERSION}}/users"
-```
-
-### Session management
-```bash
-# Create session with login
-ilo-pana --session dev --session-new \
-  -X POST -d '{"user":"test","pass":"password"}' \
-  https://api.example.com/login
-
-# Use session for authenticated requests
-ilo-pana --session dev https://api.example.com/profile
-
-# Manage sessions
 ilo-pana session list
-ilo-pana session show dev
-ilo-pana session clear dev
+ilo-pana session show [-v] <name>     # -v unmasks secret values
+ilo-pana session clear [-f] <name>    # -f, -y or --force skips the confirmation
 ```
 
-## Options
+Options must come before the session name. Sessions live in `~/.ilo-pana/sessions/<name>.json` (directories are `0700`, files `0600`).
 
-```
-  -X string              HTTP method (GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS) (default "GET")
-  -H value               HTTP headers (format: 'Key: Value'), can be specified multiple times
-  -d string              Request body data
-  -timeout duration      Request timeout (default 30s)
-  -v                     Verbose output (show all headers without masking)
-  -var value             Variables (format: 'key=value'), can be specified multiple times
-  --env-file string      Path to environment file (default: ./.env if exists)
-  --session string       Session name to use for cookies and headers
-  --session-new          Create new session (overwrites existing)
-  --session-save-headers Save custom headers to session
-```
+### Transport, TLS and redirects
 
-## Examples
+| Flag | Description |
+|---|---|
+| `-k`, `--insecure` | Skip TLS certificate verification. |
+| `--cacert FILE` | PEM file of CA certificates to trust instead of the system's. |
+| `--cert FILE`, `--key FILE` | Client certificate and key for mutual TLS (`--key` defaults to the `--cert` file). |
+| `--proxy URL` | Proxy (`http`, `https` or `socks5`). Without it the `HTTP_PROXY`/`HTTPS_PROXY` environment applies. |
+| `--max-redirs N` | Follow at most `N` redirects (default 10). `0` follows none. |
+| `--no-follow` | Do not follow redirects (same as `--max-redirs 0`). |
+| `--connect-timeout DURATION` | Limit for establishing the connection, e.g. `5s`; a bare number means seconds. |
+| `--http1.1` | Never use HTTP/2. |
 
-### Testing REST API
-```bash
-# GET request
-ilo-pana https://jsonplaceholder.typicode.com/posts/1
+When a redirect changes host or port, secret headers (`Authorization`, `Cookie`, `X-Api-Key`, anything named like `*token*`, `*secret*`, `*key*`, `*auth*`, `*session*`) are not forwarded.
 
-# POST request
-ilo-pana -X POST -d '{"title":"Test","body":"Content","userId":1}' \
-  https://jsonplaceholder.typicode.com/posts
+### Output
 
-# PUT request
-ilo-pana -X PUT -d '{"id":1,"title":"Updated"}' \
-  https://jsonplaceholder.typicode.com/posts/1
+Output is split so that pipes just work:
 
-# DELETE request
-ilo-pana -X DELETE https://jsonplaceholder.typicode.com/posts/1
-```
+- **stdout** carries only the response body, byte for byte. JSON is pretty-printed only when stdout is a terminal.
+- **stderr** carries everything else: the request as it was written on the wire, followed redirects, the response status line and headers (sorted, one line per value), warnings, timing and assertion results.
 
-### Testing with authentication
-```bash
-# Bearer token
-ilo-pana -H 'Authorization: Bearer your-token-here' \
-  https://api.example.com/protected
+| Flag | Description |
+|---|---|
+| `-s`, `--silent` | Silence the diagnostics on stderr (errors and assertion results are still shown). |
+| `-i`, `--include` | Write the status line and response headers to stdout, before the body (instead of to stderr). |
+| `-o FILE`, `--output FILE` | Write the body to `FILE` (overwritten) instead of stdout. |
+| `--raw` | Never pretty-print, even on a terminal. |
+| `--timing` | Show a timing breakdown (DNS, connect, TLS, first byte, download, total). |
+| `-v` | Verbose: show secret header values unmasked, and the timing breakdown. |
 
-# API key
-ilo-pana -H 'X-API-Key: your-api-key' \
-  https://api.example.com/data
-```
+Secret header values (`Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `*-token`, ...) are masked, as the first 6 characters plus `***MASKED***`, in everything ilo-pana prints, unless you pass `-v`. Assertions always see the real values.
 
-## Features in Detail
+### Assertions
 
-### Automatic JSON Detection
-The tool automatically detects JSON content and formats it with proper indentation.
+`--assert KIND:TARGET[=EXPECTED]` checks the response; repeat it for several checks. Each result is printed on stderr as `[PASS]` or `[FAIL]` (also with `-s`).
 
-### Sensitive Header Masking
-Headers like `Authorization`, `X-API-Key`, `Cookie`, etc., are automatically masked in the output for security. Use verbose mode to see full values.
+Everything after the first `:` belongs to the check. Kinds that compare a value (`json_path_equals`, `header_equals`, ...) split it at the first `=`: `TARGET` before, `EXPECTED` after; write `\=` for a literal `=` in `TARGET`. All other kinds take the whole text as `TARGET`.
 
-### Visual Request/Response Flow
-- `→` indicates outgoing request details
-- `←` indicates incoming response details
+| Kind | Syntax | Passes when |
+|---|---|---|
+| `status_equals` | `status_equals:200` | the status code matches |
+| `status_range` | `status_range:2xx` or `200-299` | the status is in range |
+| `body_contains` | `body_contains:text` | the body contains the text |
+| `body_not_contains` | `body_not_contains:text` | it does not |
+| `body_matches` | `body_matches:^ok` | the Go regular expression matches the body |
+| `json_path_exists` | `json_path_exists:data.id` | the path exists |
+| `json_path_not_exists` | `json_path_not_exists:error` | it does not |
+| `json_path_equals` | `json_path_equals:data.id=42` | the value equals (numbers compare exactly) |
+| `json_path_contains` | `json_path_contains:name=ada` | the value contains the text |
+| `json_path_length` | `json_path_length:items=>2` | length of an array, string or object: `N`, `>N`, `<N`, `>=N`, `<=N` |
+| `json_path_type` | `json_path_type:id=number` | `string`, `number`, `boolean`, `null`, `array` or `object` |
+| `header_exists` | `header_exists:Content-Type` | the header is present (case-insensitive) |
+| `header_equals` | `header_equals:Content-Type=application/json` | exact value |
+| `header_contains` | `header_contains:Content-Type=json` | the value contains the text |
+| `response_time_below` | `response_time_below:500` | the request took fewer milliseconds |
 
-### Variable Expansion (v0.2.0+)
-Use `{{variable}}` syntax to reference variables in URLs, headers, and request bodies:
-- Variables can be defined via `-var key=value` flags
-- Load from `.env` files with `--env-file`
-- Automatic fallback to system environment variables
-- Precedence: CLI args > env file > system environment
+`ilo-pana --assert-list` prints this list.
 
-### Session Management (v0.3.0+)
-Sessions persist cookies and custom headers between requests:
-- Cookies are automatically saved and sent
-- Custom headers can be saved with `--session-save-headers`
-- Sessions are stored in `~/.ilo-pana/sessions/`
-- Secure file permissions (0600) for session files
+JSON paths: `a.b`, `a[0]`, `a[-1]` (from the end), `a[*]` (every element or member), `["quoted.key"]`, `$` for the root. With `[*]`, `exists` and `contains` pass when any match qualifies; `equals`, `length` and `type` need every match to qualify.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | other error (invalid URL, unreadable file, failed capture, ...) |
+| 2 | invalid command-line usage |
+| 3 | connection, DNS or TLS failure |
+| 4 | timeout |
+| 5 | an `--assert` check failed (takes precedence over 22) |
+| 22 | HTTP status >= 400 with `--fail` (like curl) |
+
+A plain HTTP 4xx/5xx response is not an error unless you pass `--fail`.
+
+### Other
+
+| Flag | Description |
+|---|---|
+| `--fail` | Exit with 22 when the response status is 400 or above. |
+| `--assert-list` | List the assertion kinds and exit. |
+| `--version` | Print version, commit and build date. |
+| `-h`, `--help` | Print the usage (also `ilo-pana help`). |
+
+## Desktop GUI
+
+The GUI (built with `wails build`, see above) covers the day-to-day workflow on top of the same core:
+
+- request editor with method, URL, query parameters, headers, JSON/raw/form/multipart bodies and authentication, plus a response viewer (formatted body or JSON tree, headers, status, elapsed time);
+- **collections** of saved requests, with export and import as JSON files;
+- **environments** (named variable sets such as dev/staging/prod) selectable per request;
+- request **history**;
+- import from **OpenAPI** 3.x/Swagger 2 specs and from **cURL** commands, and export of a request as a cURL command;
+- **assertions** on the response, using the same rule kinds as `--assert`;
+- sessions with cookies, cancelling a request in flight, saving a response to a file;
+- light and dark themes and keyboard shortcuts (press `?` in the app to list them).
+
+The GUI never reads the process environment for `{{NAME}}` (so an imported collection cannot pull in your secrets); it uses the selected environment and the request's own variables. Collections and environments are stored as JSON under `~/.ilo-pana/collections/` and `~/.ilo-pana/environments/`.
 
 ## Development
 
-### Project Structure
-```
-ilo-pana/
-├── cmd/ilo-pana/        # Main entry point
-│   └── commands/       # Subcommands (session, etc.)
-├── internal/            # Internal packages
-│   ├── client/         # HTTP client logic
-│   ├── config/         # Configuration and flag parsing
-│   ├── env/            # Environment file loader
-│   ├── request/        # Request building and validation
-│   ├── response/       # Response processing and formatting
-│   ├── session/        # Session management
-│   └── variables/      # Variable expansion
-└── README.md
-```
-
-### Building
 ```bash
-# Build
-go build -o ilo-pana ./cmd/ilo-pana
-
-# Run tests
-go test ./...
-
-# Run with race detection
+go test ./...                 # Go tests (the root package embeds frontend/dist: build the frontend first,
+                              # or run: go test ./internal/... ./cmd/...)
 go test -race ./...
+golangci-lint run ./...
+
+cd frontend
+pnpm install
+pnpm check                    # svelte-check
+pnpm test                     # vitest
+pnpm build                    # writes frontend/dist, required before building the GUI
+
+wails dev                     # live GUI development (repository root)
 ```
 
-## License
-
-MIT
-
-## Author
-
-hnkNkm
-
-## Name Origin
-
-"ilo-pana" comes from Toki Pona:
-- **ilo** = tool, device
-- **pana** = give, send, emit
-
-Perfect for a tool that sends HTTP requests!
+[AGENTS.md](AGENTS.md) describes the architecture, conventions and gotchas in detail.
