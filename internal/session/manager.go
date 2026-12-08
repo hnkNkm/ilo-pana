@@ -3,252 +3,208 @@ package session
 import (
 	"fmt"
 	"net/http"
-	"net/http/cookiejar"
-	"net/url"
+	"sort"
 	"sync"
 	"time"
 
-	"golang.org/x/net/publicsuffix"
+	"ilo-pana/internal/jsonstore"
 )
 
-// Manager handles session lifecycle and cookie management
+// Manager handles session lifecycle, cookie recording and persistence.
+//
+// A Manager keeps track of what it changed (cookies via the recording jar,
+// headers via SetHeader) and Save merges those changes into whatever is on
+// disk at that moment. Concurrent Managers on one session therefore don't
+// overwrite each other's cookies, and a request that sets no cookies leaves
+// stored cookies untouched.
 type Manager struct {
-	mu        sync.RWMutex
-	name      string
-	storage   Storage
-	jar       http.CookieJar
-	headers   map[string]string
-	variables map[string]string
-	options   *Options
-	tracker   *CookieTracker
+	mu            sync.Mutex
+	name          string
+	storage       Storage
+	jar           *recordingJar
+	headers       map[string]string
+	headerChanges map[string]string
+	replace       bool // next Save replaces the stored session instead of merging
+	now           func() time.Time
 }
 
-// NewManager creates a new session manager
+// NewManager creates a session manager for the named session.
+//
+//   - Missing session: it is created (empty) and written by the first Save.
+//   - opts.Reset: any stored session is ignored and replaced by the first Save.
+//   - Unreadable or corrupt session file: an error, and the file is left
+//     untouched so nothing is lost; the error suggests --session-new.
 func NewManager(name string, opts *Options) (*Manager, error) {
+	return newManagerWithClock(name, opts, time.Now)
+}
+
+// newManagerWithClock is NewManager with an injectable clock (used for cookie
+// expiry and timestamps; tests pass a fixed one).
+func newManagerWithClock(name string, opts *Options, now func() time.Time) (*Manager, error) {
 	if opts == nil {
-		opts = DefaultOptions()
+		opts = &Options{}
+	}
+	if err := jsonstore.ValidateName(name); err != nil {
+		return nil, fmt.Errorf("session name %q: %w", name, err)
 	}
 
-	// Create cookie jar with public suffix list
-	jar, err := cookiejar.New(&cookiejar.Options{
-		PublicSuffixList: publicsuffix.List,
-	})
+	m := &Manager{
+		name:          name,
+		storage:       NewFileStorage(opts.Dir),
+		headers:       make(map[string]string),
+		headerChanges: make(map[string]string),
+		replace:       opts.Reset,
+		now:           now,
+	}
+	jar, err := newRecordingJar(now)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create cookie jar: %w", err)
 	}
+	m.jar = jar
 
-	// Create storage backend
-	storage := NewFileStorage(opts.Dir)
-
-	m := &Manager{
-		name:      name,
-		storage:   storage,
-		jar:       jar,
-		headers:   make(map[string]string),
-		variables: make(map[string]string),
-		options:   opts,
-		tracker:   NewCookieTracker(),
+	if opts.Reset {
+		return m, nil
 	}
-
-	// Try to load existing session
-	if err := m.Load(); err != nil {
-		// If session doesn't exist and CreateNew is false, return error
-		if !opts.CreateNew && IsNotExist(err) {
-			return nil, fmt.Errorf("session %q does not exist", name)
+	stored, err := m.storage.Load(name)
+	switch {
+	case err == nil:
+		m.jar.restore(stored.Cookies)
+		for k, v := range stored.Headers {
+			m.headers[k] = v
 		}
-		// Otherwise create new session
-		if opts.CreateNew {
-			m.initNewSession()
-		}
+	case IsNotExist(err):
+		// Auto-created on first Save.
+	default:
+		return nil, fmt.Errorf("session %q is corrupt or unreadable: %w (use --session-new to reset it)", name, err)
 	}
-
 	return m, nil
 }
 
-// DefaultOptions returns default session options
-func DefaultOptions() *Options {
-	return &Options{
-		Dir:         defaultSessionDir(),
-		SaveHeaders: false,
-		CreateNew:   false,
-	}
-}
-
-// Load loads session from storage
-func (m *Manager) Load() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	session, err := m.storage.Load(m.name)
-	if err != nil {
-		return err
-	}
-
-	// Restore cookies to jar
-	for _, sc := range session.Cookies {
-		cookie := &http.Cookie{
-			Name:     sc.Name,
-			Value:    sc.Value,
-			Domain:   sc.Domain,
-			Path:     sc.Path,
-			Expires:  sc.Expires,
-			Secure:   sc.Secure,
-			HttpOnly: sc.HttpOnly,
-		}
-
-		// Parse SameSite
-		switch sc.SameSite {
-		case "Strict":
-			cookie.SameSite = http.SameSiteStrictMode
-		case "Lax":
-			cookie.SameSite = http.SameSiteLaxMode
-		case "None":
-			cookie.SameSite = http.SameSiteNoneMode
-		default:
-			cookie.SameSite = http.SameSiteDefaultMode
-		}
-
-		// Add cookie to jar for the appropriate URL
-		u := &url.URL{
-			Scheme: "https",
-			Host:   sc.Domain,
-			Path:   sc.Path,
-		}
-		m.jar.SetCookies(u, []*http.Cookie{cookie})
-	}
-
-	// Restore headers and variables
-	if session.Headers != nil {
-		m.headers = session.Headers
-	}
-	if session.Variables != nil {
-		m.variables = session.Variables
-	}
-
-	return nil
-}
-
-// Save saves current session to storage
-func (m *Manager) Save() error {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	session := &Session{
-		Version:   "1.0",
-		Name:      m.name,
-		Updated:   time.Now(),
-		Headers:   m.headers,
-		Variables: m.variables,
-	}
-
-	// Check if this is a new session
-	existing, err := m.storage.Load(m.name)
-	if err == nil && existing != nil {
-		session.Created = existing.Created
-	} else {
-		session.Created = time.Now()
-	}
-
-	// Extract cookies from all known domains
-	// This is a simplified approach - in production we'd track domains
-	session.Cookies = m.extractAllCookies()
-
-	return m.storage.Save(m.name, session)
-}
-
-// extractAllCookies extracts cookies from the tracker
-func (m *Manager) extractAllCookies() []*SerializedCookie {
-	return m.tracker.GetAllCookies()
-}
-
-// GetCookieJar returns the HTTP cookie jar
+// GetCookieJar returns the cookie jar to install in the HTTP client. It
+// records every cookie change, including those from redirect hops.
 func (m *Manager) GetCookieJar() http.CookieJar {
 	return m.jar
 }
 
-// SetHeader sets a custom header for the session
+// SetHeader sets a custom header for the session and marks it for saving.
 func (m *Manager) SetHeader(key, value string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.headers[key] = value
+	m.headerChanges[key] = value
 }
 
-// GetHeaders returns all session headers
-func (m *Manager) GetHeaders() map[string]string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	// Return a copy to prevent external modification
-	result := make(map[string]string, len(m.headers))
-	for k, v := range m.headers {
-		result[k] = v
-	}
-	return result
-}
-
-// SetVariable sets a session variable
-func (m *Manager) SetVariable(key, value string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.variables[key] = value
-}
-
-// GetVariable retrieves a session variable
-func (m *Manager) GetVariable(key string) (string, bool) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	val, ok := m.variables[key]
-	return val, ok
-}
-
-// Clear removes all session data
-func (m *Manager) Clear() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	// Create new cookie jar
-	jar, err := cookiejar.New(&cookiejar.Options{
-		PublicSuffixList: publicsuffix.List,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to create new cookie jar: %w", err)
-	}
-
-	m.jar = jar
-	m.headers = make(map[string]string)
-	m.variables = make(map[string]string)
-
-	// Delete from storage
-	return m.storage.Delete(m.name)
-}
-
-// initNewSession initializes a new empty session
-func (m *Manager) initNewSession() {
-	m.headers = make(map[string]string)
-	m.variables = make(map[string]string)
-}
-
-// ProcessResponse processes HTTP response to update session
-func (m *Manager) ProcessResponse(resp *http.Response) {
-	// The cookie jar automatically handles Set-Cookie headers
-	// We also track them for serialization
-	m.tracker.TrackResponse(resp)
-
-	// Here we could also extract tokens from response if configured
-	// For example, looking for common token patterns in JSON responses
-}
-
-// ApplyToRequest applies session data to an HTTP request
+// ApplyToRequest applies stored session headers to an HTTP request. Headers
+// already present on the request win. Cookies are handled by the jar.
 func (m *Manager) ApplyToRequest(req *http.Request) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	// Apply custom headers
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for key, value := range m.headers {
 		if req.Header.Get(key) == "" {
 			req.Header.Set(key, value)
 		}
 	}
+}
 
-	// Cookies are automatically handled by the cookie jar in the HTTP client
+// Save persists the changes made through this Manager, merged into the
+// current on-disk session (or replacing it after a Reset). Expired cookies
+// are pruned. When nothing changed and the session already exists, the file
+// is not rewritten.
+func (m *Manager) Save() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	cookieChanges := m.jar.takeChanges()
+	headerChanges := m.headerChanges
+	m.headerChanges = make(map[string]string)
+
+	now := m.now()
+	build := func(cur *Session) *Session {
+		return m.merge(cur, cookieChanges, headerChanges, now)
+	}
+
+	var err error
+	if m.replace {
+		err = m.storage.Save(m.name, build(nil))
+	} else {
+		err = m.storage.Update(m.name, func(cur *Session) (*Session, error) {
+			return build(cur), nil
+		})
+	}
+	if err != nil {
+		m.jar.requeueChanges(cookieChanges)
+		for k, v := range headerChanges {
+			if _, newer := m.headerChanges[k]; !newer {
+				m.headerChanges[k] = v
+			}
+		}
+		return err
+	}
+	m.replace = false
+	return nil
+}
+
+// merge applies the recorded changes to cur (nil = new session) and returns
+// the session to store, or nil when cur needs no rewrite.
+func (m *Manager) merge(cur *Session, cookieChanges map[cookieKey]*SerializedCookie, headerChanges map[string]string, now time.Time) *Session {
+	s := cur
+	dirty := false
+	if s == nil {
+		s = &Session{Created: now}
+		dirty = true
+	}
+	if s.Version == "" {
+		s.Version = FormatVersion
+		dirty = true
+	}
+	if s.Name == "" {
+		s.Name = m.name
+		dirty = true
+	}
+
+	cookies := make(map[cookieKey]*SerializedCookie, len(s.Cookies)+len(cookieChanges))
+	for _, sc := range s.Cookies {
+		if isExpired(sc, now) {
+			dirty = true
+			continue
+		}
+		cookies[keyOf(sc)] = sc
+	}
+	for k, sc := range cookieChanges {
+		dirty = true
+		if sc == nil {
+			delete(cookies, k)
+		} else {
+			cookies[k] = sc
+		}
+	}
+	if len(headerChanges) > 0 {
+		dirty = true
+		if s.Headers == nil {
+			s.Headers = make(map[string]string, len(headerChanges))
+		}
+		for k, v := range headerChanges {
+			s.Headers[k] = v
+		}
+	}
+	if !dirty {
+		return nil
+	}
+
+	s.Cookies = s.Cookies[:0:0]
+	for _, sc := range cookies {
+		s.Cookies = append(s.Cookies, sc)
+	}
+	sort.Slice(s.Cookies, func(i, j int) bool {
+		a, b := s.Cookies[i], s.Cookies[j]
+		if a.Domain != b.Domain {
+			return a.Domain < b.Domain
+		}
+		if a.Path != b.Path {
+			return a.Path < b.Path
+		}
+		return a.Name < b.Name
+	})
+	s.Updated = now
+	return s
 }

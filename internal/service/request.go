@@ -31,6 +31,10 @@ type RequestParams struct {
 // request-level variable expansion.
 type RequestExecutor struct {
 	environments *EnvironmentService
+
+	// SessionDir overrides the session directory (default
+	// ~/.ilo-pana/sessions). Tests set it to stay out of the home dir.
+	SessionDir string
 }
 
 // NewRequestExecutor creates an executor backed by the given
@@ -106,6 +110,7 @@ func (e *RequestExecutor) Execute(params RequestParams) (*response.ResponseData,
 		Timeout:        timeout,
 		Verbose:        false,
 		SessionName:    params.SessionName,
+		SessionDir:     e.SessionDir,
 		SessionNew:     params.SessionNew,
 		SessionHeaders: false,
 		Variables:      params.Variables,

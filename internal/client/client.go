@@ -31,8 +31,8 @@ func New(cfg *config.Config) (*Client, error) {
 	// Initialize session if specified
 	if cfg.SessionName != "" {
 		opts := &session.Options{
-			CreateNew:   cfg.SessionNew,
-			SaveHeaders: cfg.SessionHeaders,
+			Dir:   cfg.SessionDir,
+			Reset: cfg.SessionNew,
 		}
 
 		mgr, err := session.NewManager(cfg.SessionName, opts)
@@ -86,7 +86,6 @@ func (c *Client) doRequest(req *http.Request) (*executionResult, error) {
 
 	var sessionSaveErr error
 	if c.session != nil {
-		c.session.ProcessResponse(resp)
 		sessionSaveErr = c.session.Save()
 	}
 

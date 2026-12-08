@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -116,5 +117,37 @@ func TestRequestExecutor_InvalidURL(t *testing.T) {
 	_, err := ex.Execute(RequestParams{Method: "GET", URL: "not-a-url", TimeoutMs: 5000})
 	if err == nil || !strings.Contains(err.Error(), "invalid URL") {
 		t.Errorf("Execute() error = %v, want invalid URL", err)
+	}
+}
+
+func TestRequestExecutor_SessionNewResetsStoredCookies(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/login" {
+			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "abc", Path: "/"})
+		}
+		w.Write([]byte("cookie=" + r.Header.Get("Cookie")))
+	}))
+	defer server.Close()
+
+	ex, _ := newTestExecutor(t)
+	ex.SessionDir = filepath.Join(t.TempDir(), "sessions")
+	run := func(path string, reset bool) string {
+		t.Helper()
+		res, err := ex.Execute(RequestParams{Method: "GET", URL: server.URL + path, TimeoutMs: 5000, SessionName: "gui", SessionNew: reset})
+		if err != nil {
+			t.Fatalf("Execute(%s) error = %v", path, err)
+		}
+		return res.Body
+	}
+
+	run("/login", false)
+	if got := run("/other", false); got != "cookie=sid=abc" {
+		t.Fatalf("stored cookie not sent: %q", got)
+	}
+	if got := run("/other", true); got != "cookie=" {
+		t.Errorf("SessionNew should reset the session, request sent %q", got)
+	}
+	if got := run("/other", false); got != "cookie=" {
+		t.Errorf("old cookie came back after reset: %q", got)
 	}
 }

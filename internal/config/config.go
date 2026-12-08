@@ -56,6 +56,7 @@ type Config struct {
 	Variables      map[string]string
 	EnvFile        string
 	SessionName    string
+	SessionDir     string // session directory override; "" = ~/.ilo-pana/sessions
 	SessionNew     bool
 	SessionHeaders bool
 	FailStatus     bool
@@ -219,8 +220,8 @@ func newFlags(output io.Writer) *cliFlags {
 		timeout:        fs.Duration("timeout", 30*time.Second, "Request timeout"),
 		verbose:        fs.Bool("v", false, "Verbose output (show all headers without masking)"),
 		envFile:        fs.String("env-file", "", "Path to environment file (default: ./.env if exists)"),
-		sessionName:    fs.String("session", "", "Session name to use for cookies and headers"),
-		sessionNew:     fs.Bool("session-new", false, "Create new session (overwrites existing)"),
+		sessionName:    fs.String("session", "", "Session name for persistent cookies and headers (created on first use)"),
+		sessionNew:     fs.Bool("session-new", false, "Reset the session before use: discard its stored cookies and headers"),
 		sessionHeaders: fs.Bool("session-save-headers", false, "Save custom headers to session"),
 		failStatus:     fs.Bool("fail", false, "Exit with a non-zero status code if the HTTP response is 4xx or 5xx (like curl --fail)"),
 	}
