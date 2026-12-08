@@ -249,3 +249,55 @@ func TestOldCollectionFilesStillLoad(t *testing.T) {
 		t.Errorf("new fields should default to empty: %+v", req)
 	}
 }
+
+func TestDisabledRowsRoundTripAndOldFilesStillLoad(t *testing.T) {
+	c := &Collection{Name: "api"}
+	req := testRequest("one")
+	req.DisabledHeaders = map[string]string{"X-Off": "1"}
+	req.DisabledVariables = map[string]string{"TOKEN": "t"}
+	c.Upsert(req)
+
+	// Export/import through JSON keeps them.
+	text, err := c.ToJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := UnmarshalJSON(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := back.Find("one")
+	if got.DisabledHeaders["X-Off"] != "1" || got.DisabledVariables["TOKEN"] != "t" {
+		t.Errorf("disabled rows lost: %+v", got)
+	}
+
+	// Through the file storage too, under the documented JSON keys.
+	fs := NewFileStorage(tempDir(t))
+	if err := fs.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, `"disabledHeaders"`) || !strings.Contains(text, `"disabledVariables"`) {
+		t.Errorf("JSON keys changed: %s", text)
+	}
+	loaded, err := fs.Load("api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := loaded.Find("one"); r.DisabledHeaders["X-Off"] != "1" {
+		t.Errorf("storage round trip lost the rows: %+v", r)
+	}
+
+	// Without disabled rows nothing is written, and a file from before these
+	// fields existed loads with them empty.
+	plain, _ := (&Collection{Name: "p", Requests: []SavedRequest{testRequest("r")}}).ToJSON()
+	if strings.Contains(plain, "disabled") {
+		t.Errorf("empty disabled rows must be omitted: %s", plain)
+	}
+	old, err := UnmarshalJSON(`{"name":"old","requests":[{"name":"r","method":"GET","url":"u","headers":{"A":"1"},"created":"2026-01-01T00:00:00Z","updated":"2026-01-01T00:00:00Z"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := old.Find("r"); r.Headers["A"] != "1" || r.DisabledHeaders != nil || r.DisabledVariables != nil {
+		t.Errorf("old file: %+v", r)
+	}
+}

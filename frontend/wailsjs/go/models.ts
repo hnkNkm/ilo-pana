@@ -195,6 +195,8 @@ export namespace collection {
 	    headers?: Record<string, string>;
 	    body?: string;
 	    variables?: Record<string, string>;
+	    disabledHeaders?: Record<string, string>;
+	    disabledVariables?: Record<string, string>;
 	    bodyFormat?: string;
 	    formFields?: SavedFormField[];
 	    timeoutSec?: number;
@@ -222,6 +224,8 @@ export namespace collection {
 	        this.headers = source["headers"];
 	        this.body = source["body"];
 	        this.variables = source["variables"];
+	        this.disabledHeaders = source["disabledHeaders"];
+	        this.disabledVariables = source["disabledVariables"];
 	        this.bodyFormat = source["bodyFormat"];
 	        this.formFields = this.convertValues(source["formFields"], SavedFormField);
 	        this.timeoutSec = source["timeoutSec"];

@@ -19,6 +19,11 @@ type SavedRequest struct {
 	Headers   map[string]string `json:"headers,omitempty"`
 	Body      string            `json:"body,omitempty"`
 	Variables map[string]string `json:"variables,omitempty"`
+	// DisabledHeaders and DisabledVariables are rows the user switched off in
+	// the editor. They are only stored so that "Save request" does not lose
+	// them; they are never sent and never expanded.
+	DisabledHeaders   map[string]string `json:"disabledHeaders,omitempty"`
+	DisabledVariables map[string]string `json:"disabledVariables,omitempty"`
 
 	// BodyFormat is "multipart" or "urlencoded" (empty = raw Body).
 	BodyFormat string `json:"bodyFormat,omitempty"`
