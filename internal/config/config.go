@@ -299,7 +299,7 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 	envFilePath := *flags.envFile
 	if envFilePath == "" {
 		if err := envLoader.LoadDefault(); err != nil {
-			fmt.Fprintf(warn, "Warning: failed to load .env: %v\n", err)
+			diagf(warn, "Warning: failed to load .env: %v\n", err)
 		}
 	} else {
 		if err := envLoader.Load(envFilePath); err != nil {
@@ -343,7 +343,7 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 	bearer := expander.ExpandReport(*flags.bearer, undefined.Add)
 
 	for _, name := range undefined.Names() {
-		fmt.Fprintf(warn, "Warning: undefined variable: %s\n", name)
+		diagf(warn, "Warning: undefined variable: %s\n", name)
 	}
 
 	// Like curl, a body implies POST unless -X says otherwise, and a raw
@@ -492,11 +492,17 @@ func hasHeader(headers map[string]string, name string) bool {
 	return false
 }
 
+// diagf writes a diagnostic line. Failing to write a diagnostic is not an
+// error worth reporting.
+func diagf(w io.Writer, format string, args ...any) {
+	_, _ = fmt.Fprintf(w, format, args...)
+}
+
 // usageError prints a message plus the usage text to w and returns an
 // ErrUsage-wrapped error.
 func usageError(w io.Writer, fs *flag.FlagSet, format string, args ...any) error {
 	msg := fmt.Sprintf(format, args...)
-	fmt.Fprintf(w, "Error: %s\n\n", msg)
+	diagf(w, "Error: %s\n\n", msg)
 	printUsage(w, fs)
 	return fmt.Errorf("%w: %s", ErrUsage, msg)
 }
@@ -567,64 +573,67 @@ func newFlags(output io.Writer) *cliFlags {
 
 // printUsage writes the usage text for fs to w.
 func printUsage(output io.Writer, fs *flag.FlagSet) {
-	fmt.Fprintf(output, "Usage: %s [OPTIONS] URL\n", fs.Name())
-	fmt.Fprintf(output, "       %s session <list|show|clear> ...\n\n", fs.Name())
-	fmt.Fprintf(output, "A simple and secure API testing tool\n\n")
-	fmt.Fprintf(output, "Options (may appear before or after the URL):\n")
-	fs.SetOutput(output)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Usage: %s [OPTIONS] URL\n", fs.Name())
+	fmt.Fprintf(&b, "       %s session <list|show|clear> ...\n\n", fs.Name())
+	fmt.Fprintf(&b, "A simple and secure API testing tool\n\n")
+	fmt.Fprintf(&b, "Options (may appear before or after the URL):\n")
+	fs.SetOutput(&b)
 	fs.PrintDefaults()
-	fmt.Fprintf(output, "\nAssertions (--assert KIND:TARGET[=EXPECTED], repeatable):\n")
-	fmt.Fprintf(output, "  Everything after the first ':' belongs to the check. Kinds that compare a value\n")
-	fmt.Fprintf(output, "  (json_path_equals, header_equals, ...) split it at the first '=': TARGET before,\n")
-	fmt.Fprintf(output, "  EXPECTED after; write \\= for a literal '=' in TARGET. Other kinds take the whole\n")
-	fmt.Fprintf(output, "  text as TARGET. Results go to stderr (also with -s); a failed check exits with 5.\n")
-	fmt.Fprintf(output, "  Run --assert-list for all kinds.\n")
-	fmt.Fprintf(output, "\nOutput:\n")
-	fmt.Fprintf(output, "  stdout carries only the response body (pretty-printed JSON only on a terminal,\n")
-	fmt.Fprintf(output, "  or with -i the status line and headers first). The request, response status and\n")
-	fmt.Fprintf(output, "  headers, warnings and timing go to stderr; -s silences them. Secret header values\n")
-	fmt.Fprintf(output, "  are masked unless -v is given.\n")
-	fmt.Fprintf(output, "\nExit codes:\n")
-	fmt.Fprintf(output, "  0   success\n")
-	fmt.Fprintf(output, "  1   other error\n")
-	fmt.Fprintf(output, "  2   invalid command-line usage\n")
-	fmt.Fprintf(output, "  3   connection, DNS or TLS failure\n")
-	fmt.Fprintf(output, "  4   timeout\n")
-	fmt.Fprintf(output, "  5   an --assert check failed\n")
-	fmt.Fprintf(output, "  22  HTTP status >= 400 with --fail (like curl)\n")
-	fmt.Fprintf(output, "\nExamples:\n")
-	fmt.Fprintf(output, "  # Simple GET request\n")
-	fmt.Fprintf(output, "  ilo-pana https://api.example.com/users\n\n")
-	fmt.Fprintf(output, "  # POST request with JSON data (-d implies POST)\n")
-	fmt.Fprintf(output, "  ilo-pana -d '{\"name\":\"test\"}' https://api.example.com/users\n\n")
-	fmt.Fprintf(output, "  # Body from a file or stdin, JSON shortcut, form uploads\n")
-	fmt.Fprintf(output, "  ilo-pana -d @body.json https://api.example.com/users\n")
-	fmt.Fprintf(output, "  echo '{\"a\":1}' | ilo-pana --data-binary @- https://api.example.com/users\n")
-	fmt.Fprintf(output, "  ilo-pana --json '{\"name\":\"test\"}' https://api.example.com/users\n")
-	fmt.Fprintf(output, "  ilo-pana -F name=test -F 'avatar=@me.png;type=image/png' https://api.example.com/upload\n")
-	fmt.Fprintf(output, "  ilo-pana --data-urlencode 'q=a b&c' https://api.example.com/search\n\n")
-	fmt.Fprintf(output, "  # Authentication\n")
-	fmt.Fprintf(output, "  ilo-pana -u alice:secret https://api.example.com/me\n")
-	fmt.Fprintf(output, "  ilo-pana --oauth2-bearer \"$TOKEN\" https://api.example.com/me\n\n")
-	fmt.Fprintf(output, "  # Multiple headers\n")
-	fmt.Fprintf(output, "  ilo-pana -H 'Authorization: Bearer token' -H 'Accept: application/json' https://api.example.com/protected\n\n")
-	fmt.Fprintf(output, "  # With variables\n")
-	fmt.Fprintf(output, "  ilo-pana -var BASE_URL=https://api.example.com -var TOKEN=abc123 '{{BASE_URL}}/users'\n\n")
-	fmt.Fprintf(output, "  # Using environment file\n")
-	fmt.Fprintf(output, "  ilo-pana --env-file .env.dev '{{BASE_URL}}/api/{{VERSION}}/users'\n\n")
-	fmt.Fprintf(output, "  # Using sessions\n")
-	fmt.Fprintf(output, "  ilo-pana --session dev --session-new https://api.example.com/login\n\n")
-	fmt.Fprintf(output, "  # Custom timeout\n")
-	fmt.Fprintf(output, "  ilo-pana -timeout 10s https://slow-api.example.com/endpoint\n\n")
-	fmt.Fprintf(output, "  # Fail on HTTP error status\n")
-	fmt.Fprintf(output, "  ilo-pana --fail https://api.example.com/endpoint\n\n")
-	fmt.Fprintf(output, "  # Check the response in CI (exit code 5 when a check fails)\n")
-	fmt.Fprintf(output, "  ilo-pana -s --assert status_equals:200 --assert 'json_path_equals:data.id=42' \\\n")
-	fmt.Fprintf(output, "    --assert response_time_below:500 https://api.example.com/items/42\n\n")
-	fmt.Fprintf(output, "  # Pipe the body into jq, keep the diagnostics out of the way\n")
-	fmt.Fprintf(output, "  ilo-pana -s https://api.example.com/users | jq '.[0].name'\n\n")
-	fmt.Fprintf(output, "  # Save the body to a file, with response headers on stdout\n")
-	fmt.Fprintf(output, "  ilo-pana -i -o out.json https://api.example.com/users\n")
+	fs.SetOutput(output)
+	fmt.Fprintf(&b, "\nAssertions (--assert KIND:TARGET[=EXPECTED], repeatable):\n")
+	fmt.Fprintf(&b, "  Everything after the first ':' belongs to the check. Kinds that compare a value\n")
+	fmt.Fprintf(&b, "  (json_path_equals, header_equals, ...) split it at the first '=': TARGET before,\n")
+	fmt.Fprintf(&b, "  EXPECTED after; write \\= for a literal '=' in TARGET. Other kinds take the whole\n")
+	fmt.Fprintf(&b, "  text as TARGET. Results go to stderr (also with -s); a failed check exits with 5.\n")
+	fmt.Fprintf(&b, "  Run --assert-list for all kinds.\n")
+	fmt.Fprintf(&b, "\nOutput:\n")
+	fmt.Fprintf(&b, "  stdout carries only the response body (pretty-printed JSON only on a terminal,\n")
+	fmt.Fprintf(&b, "  or with -i the status line and headers first). The request, response status and\n")
+	fmt.Fprintf(&b, "  headers, warnings and timing go to stderr; -s silences them. Secret header values\n")
+	fmt.Fprintf(&b, "  are masked unless -v is given.\n")
+	fmt.Fprintf(&b, "\nExit codes:\n")
+	fmt.Fprintf(&b, "  0   success\n")
+	fmt.Fprintf(&b, "  1   other error\n")
+	fmt.Fprintf(&b, "  2   invalid command-line usage\n")
+	fmt.Fprintf(&b, "  3   connection, DNS or TLS failure\n")
+	fmt.Fprintf(&b, "  4   timeout\n")
+	fmt.Fprintf(&b, "  5   an --assert check failed\n")
+	fmt.Fprintf(&b, "  22  HTTP status >= 400 with --fail (like curl)\n")
+	fmt.Fprintf(&b, "\nExamples:\n")
+	fmt.Fprintf(&b, "  # Simple GET request\n")
+	fmt.Fprintf(&b, "  ilo-pana https://api.example.com/users\n\n")
+	fmt.Fprintf(&b, "  # POST request with JSON data (-d implies POST)\n")
+	fmt.Fprintf(&b, "  ilo-pana -d '{\"name\":\"test\"}' https://api.example.com/users\n\n")
+	fmt.Fprintf(&b, "  # Body from a file or stdin, JSON shortcut, form uploads\n")
+	fmt.Fprintf(&b, "  ilo-pana -d @body.json https://api.example.com/users\n")
+	fmt.Fprintf(&b, "  echo '{\"a\":1}' | ilo-pana --data-binary @- https://api.example.com/users\n")
+	fmt.Fprintf(&b, "  ilo-pana --json '{\"name\":\"test\"}' https://api.example.com/users\n")
+	fmt.Fprintf(&b, "  ilo-pana -F name=test -F 'avatar=@me.png;type=image/png' https://api.example.com/upload\n")
+	fmt.Fprintf(&b, "  ilo-pana --data-urlencode 'q=a b&c' https://api.example.com/search\n\n")
+	fmt.Fprintf(&b, "  # Authentication\n")
+	fmt.Fprintf(&b, "  ilo-pana -u alice:secret https://api.example.com/me\n")
+	fmt.Fprintf(&b, "  ilo-pana --oauth2-bearer \"$TOKEN\" https://api.example.com/me\n\n")
+	fmt.Fprintf(&b, "  # Multiple headers\n")
+	fmt.Fprintf(&b, "  ilo-pana -H 'Authorization: Bearer token' -H 'Accept: application/json' https://api.example.com/protected\n\n")
+	fmt.Fprintf(&b, "  # With variables\n")
+	fmt.Fprintf(&b, "  ilo-pana -var BASE_URL=https://api.example.com -var TOKEN=abc123 '{{BASE_URL}}/users'\n\n")
+	fmt.Fprintf(&b, "  # Using environment file\n")
+	fmt.Fprintf(&b, "  ilo-pana --env-file .env.dev '{{BASE_URL}}/api/{{VERSION}}/users'\n\n")
+	fmt.Fprintf(&b, "  # Using sessions\n")
+	fmt.Fprintf(&b, "  ilo-pana --session dev --session-new https://api.example.com/login\n\n")
+	fmt.Fprintf(&b, "  # Custom timeout\n")
+	fmt.Fprintf(&b, "  ilo-pana -timeout 10s https://slow-api.example.com/endpoint\n\n")
+	fmt.Fprintf(&b, "  # Fail on HTTP error status\n")
+	fmt.Fprintf(&b, "  ilo-pana --fail https://api.example.com/endpoint\n\n")
+	fmt.Fprintf(&b, "  # Check the response in CI (exit code 5 when a check fails)\n")
+	fmt.Fprintf(&b, "  ilo-pana -s --assert status_equals:200 --assert 'json_path_equals:data.id=42' \\\n")
+	fmt.Fprintf(&b, "    --assert response_time_below:500 https://api.example.com/items/42\n\n")
+	fmt.Fprintf(&b, "  # Pipe the body into jq, keep the diagnostics out of the way\n")
+	fmt.Fprintf(&b, "  ilo-pana -s https://api.example.com/users | jq '.[0].name'\n\n")
+	fmt.Fprintf(&b, "  # Save the body to a file, with response headers on stdout\n")
+	fmt.Fprintf(&b, "  ilo-pana -i -o out.json https://api.example.com/users\n")
+	_, _ = io.WriteString(output, b.String()) // usage text is best effort
 }
 
 // parseHeaders converts a slice of header strings into a map. Header names
@@ -650,7 +659,7 @@ func parseHeaders(headerStrings []string, stderr io.Writer) (map[string]string, 
 
 		lower := strings.ToLower(key)
 		if previous, exists := spelling[lower]; exists {
-			fmt.Fprintf(stderr, "Warning: Duplicate header %q, using latest value\n", key)
+			diagf(stderr, "Warning: Duplicate header %q, using latest value\n", key)
 			delete(headers, previous)
 		}
 		spelling[lower] = key

@@ -162,7 +162,7 @@ func (c *Client) do(ctx context.Context, maxBody int64) (*Result, error) {
 		res.Timing = rec.timing(time.Since(start))
 		return res, fmt.Errorf("request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // everything was read; a close error cannot matter
 
 	res.URL = resp.Request.URL.String()
 	res.Proto = resp.Proto
@@ -214,7 +214,7 @@ func captureBody(req *http.Request) []byte {
 	if err != nil {
 		return nil
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }() // in-memory copy of the body; nothing to lose
 	data, _ := io.ReadAll(io.LimitReader(rc, MaxCapturedRequestBody))
 	return data
 }

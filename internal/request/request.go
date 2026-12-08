@@ -127,7 +127,8 @@ func validateURL(targetURL string, warnings io.Writer) error {
 	blockedHosts := []string{"localhost", "127.0.0.1", "0.0.0.0", "::1"}
 	for _, blocked := range blockedHosts {
 		if lowerHost == blocked {
-			fmt.Fprintf(warnings, "Warning: Connecting to local address %q\n", lowerHost)
+			// Best effort: a broken warning stream must not fail validation.
+			_, _ = fmt.Fprintf(warnings, "Warning: Connecting to local address %q\n", lowerHost)
 			break
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 
 	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/config"
@@ -155,35 +156,39 @@ func (c *Client) ExecuteContext(ctx context.Context) error {
 	if stderr == nil {
 		stderr = os.Stderr
 	}
-	diag := stderr
-	if c.config.Silent {
-		diag = io.Discard
+	// Diagnostics are best effort: a broken stderr must not fail the request.
+	diag := func(text string) {
+		if !c.config.Silent {
+			_, _ = io.WriteString(stderr, text)
+		}
 	}
 	opts := printOptions{Verbose: c.config.Verbose, Timing: c.config.Timing}
 
 	result, err := c.Do(ctx)
 	if result != nil {
-		printRequest(diag, result, opts)
+		diag(formatRequest(result, opts))
 	}
 	if err != nil {
 		return err
 	}
 
 	if c.config.Include {
-		printIncluded(stdout, result, c.config.Verbose)
+		if _, err := io.WriteString(stdout, formatIncluded(result, c.config.Verbose)); err != nil {
+			return fmt.Errorf("failed to write response headers: %w", err)
+		}
 	} else {
-		printResponse(diag, result, opts)
+		diag(formatResponse(result, opts))
 	}
 	if result.SessionSaveErr != nil {
 		// Warn but don't fail the request
-		fmt.Fprintf(diag, "Warning: failed to save session: %v\n", result.SessionSaveErr)
+		diag(fmt.Sprintf("Warning: failed to save session: %v\n", result.SessionSaveErr))
 	}
 
 	if c.config.OutputFile != "" {
 		if err := os.WriteFile(c.config.OutputFile, result.Body, 0o644); err != nil {
 			return fmt.Errorf("failed to write output file: %w", err)
 		}
-		fmt.Fprintf(diag, "← saved %d bytes to %s\n", len(result.Body), c.config.OutputFile)
+		diag(fmt.Sprintf("← saved %d bytes to %s\n", len(result.Body), c.config.OutputFile))
 	} else if err := writeBody(stdout, result, c.config.Raw); err != nil {
 		return fmt.Errorf("failed to write response body: %w", err)
 	}
@@ -212,14 +217,16 @@ func (c *Client) checkAssertions(w io.Writer, result *Result) error {
 	}
 	results := assertion.Evaluate(assertionData(result), c.config.Assertions)
 	failed := 0
+	var lines strings.Builder
 	for _, r := range results {
 		verdict := "PASS"
 		if !r.Passed {
 			verdict = "FAIL"
 			failed++
 		}
-		fmt.Fprintf(w, "[%s] %s: %s\n", verdict, r.Rule.Name, r.Message)
+		fmt.Fprintf(&lines, "[%s] %s: %s\n", verdict, r.Rule.Name, r.Message)
 	}
+	_, _ = io.WriteString(w, lines.String()) // best effort, like the other diagnostics
 	if failed > 0 {
 		return &ExitError{Code: ExitAssertion, Err: fmt.Errorf("%d of %d assertions failed", failed, len(results))}
 	}

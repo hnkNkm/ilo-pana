@@ -11,11 +11,12 @@ import (
 )
 
 // ShowSession displays session information. Keys are printed in sorted order
-// so the output is stable.
-func ShowSession(w io.Writer, session *Session, verbose bool) {
-	fmt.Fprintf(w, "Session: %s\n", session.Name)
-	fmt.Fprintf(w, "Created: %s\n", session.Created.Format("2006-01-02 15:04:05"))
-	fmt.Fprintf(w, "Updated: %s\n", session.Updated.Format("2006-01-02 15:04:05"))
+// so the output is stable. It returns the error of writing to w, if any.
+func ShowSession(w io.Writer, session *Session, verbose bool) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Session: %s\n", session.Name)
+	fmt.Fprintf(&b, "Created: %s\n", session.Created.Format("2006-01-02 15:04:05"))
+	fmt.Fprintf(&b, "Updated: %s\n", session.Updated.Format("2006-01-02 15:04:05"))
 
 	if len(session.Cookies) > 0 {
 		cookies := append([]*SerializedCookie(nil), session.Cookies...)
@@ -30,41 +31,44 @@ func ShowSession(w io.Writer, session *Session, verbose bool) {
 			return a.Name < b.Name
 		})
 		now := time.Now()
-		fmt.Fprintf(w, "\nCookies (%d):\n", len(cookies))
+		fmt.Fprintf(&b, "\nCookies (%d):\n", len(cookies))
 		for _, cookie := range cookies {
 			value := cookie.Value
 			if !verbose {
 				value = maskValue(value)
 			}
-			fmt.Fprintf(w, "  %s=%s (Domain: %s, Path: %s, Expires: %s%s)\n",
+			fmt.Fprintf(&b, "  %s=%s (Domain: %s, Path: %s, Expires: %s%s)\n",
 				cookie.Name, value, cookie.Domain, cookie.Path,
 				formatExpiry(cookie.Expires, now), formatFlags(cookie))
 		}
 	}
 
 	if len(session.Headers) > 0 {
-		fmt.Fprintf(w, "\nHeaders (%d):\n", len(session.Headers))
+		fmt.Fprintf(&b, "\nHeaders (%d):\n", len(session.Headers))
 		for _, key := range sortedKeys(session.Headers) {
 			value := session.Headers[key]
 			if verbose || !sensitive.IsSensitiveHeader(key) {
-				fmt.Fprintf(w, "  %s: %s\n", key, value)
+				fmt.Fprintf(&b, "  %s: %s\n", key, value)
 			} else {
-				fmt.Fprintf(w, "  %s: %s\n", key, maskValue(value))
+				fmt.Fprintf(&b, "  %s: %s\n", key, maskValue(value))
 			}
 		}
 	}
 
 	if len(session.Variables) > 0 {
-		fmt.Fprintf(w, "\nVariables (%d):\n", len(session.Variables))
+		fmt.Fprintf(&b, "\nVariables (%d):\n", len(session.Variables))
 		for _, key := range sortedKeys(session.Variables) {
 			value := session.Variables[key]
 			if verbose || !isSensitiveVariable(key) {
-				fmt.Fprintf(w, "  %s = %s\n", key, value)
+				fmt.Fprintf(&b, "  %s = %s\n", key, value)
 			} else {
-				fmt.Fprintf(w, "  %s = %s\n", key, maskValue(value))
+				fmt.Fprintf(&b, "  %s = %s\n", key, maskValue(value))
 			}
 		}
 	}
+
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // formatExpiry renders a cookie expiry: "session" for session cookies, the

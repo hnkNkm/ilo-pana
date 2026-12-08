@@ -20,64 +20,70 @@ type printOptions struct {
 	Timing  bool // show the timing breakdown
 }
 
-// printRequest writes the request as it was sent: request line, header
+// formatRequest renders the request as it was sent: request line, header
 // fields sorted by name (one line per value) and the start of the body.
-func printRequest(w io.Writer, r *Result, opts printOptions) {
-	fmt.Fprintf(w, "\n→ %s %s\n", r.Request.Method, r.Request.URL)
+func formatRequest(r *Result, opts printOptions) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n→ %s %s\n", r.Request.Method, r.Request.URL)
 	for _, h := range sortedFields(r.Request.Headers) {
-		fmt.Fprintf(w, "→ %s: %s\n", h.Name, maskFor(h, opts.Verbose))
+		fmt.Fprintf(&b, "→ %s: %s\n", h.Name, maskFor(h, opts.Verbose))
 	}
 	if len(r.Request.Body) > 0 {
-		fmt.Fprintf(w, "→\n")
+		b.WriteString("→\n")
 		switch {
 		case isMultipart(r.Request.Headers):
-			fmt.Fprintf(w, "→ (multipart body, %d bytes)\n", r.Request.BodySize)
+			fmt.Fprintf(&b, "→ (multipart body, %d bytes)\n", r.Request.BodySize)
 		case !utf8.Valid(r.Request.Body):
-			fmt.Fprintf(w, "→ (binary body, %d bytes)\n", r.Request.BodySize)
+			fmt.Fprintf(&b, "→ (binary body, %d bytes)\n", r.Request.BodySize)
 		default:
 			body := r.Request.Body
 			if pretty, ok := indentJSON(body); ok {
 				body = pretty
 			}
 			for _, line := range strings.Split(string(body), "\n") {
-				fmt.Fprintf(w, "→ %s\n", line)
+				fmt.Fprintf(&b, "→ %s\n", line)
 			}
 			if int64(len(r.Request.Body)) < r.Request.BodySize {
-				fmt.Fprintf(w, "→ ... (%d bytes in total)\n", r.Request.BodySize)
+				fmt.Fprintf(&b, "→ ... (%d bytes in total)\n", r.Request.BodySize)
 			}
 		}
 	}
-	fmt.Fprintln(w)
+	b.WriteString("\n")
+	return b.String()
 }
 
-// printResponse writes the redirects that were followed, the status line
+// formatResponse renders the redirects that were followed, the status line
 // with the elapsed time, the headers (sorted, one line per value) and, if
 // asked for, the timing breakdown.
-func printResponse(w io.Writer, r *Result, opts printOptions) {
+func formatResponse(r *Result, opts printOptions) string {
+	var b strings.Builder
 	for _, hop := range r.Redirects {
-		fmt.Fprintf(w, "↪ %d %s %s\n", hop.StatusCode, hop.Method, hop.URL)
+		fmt.Fprintf(&b, "↪ %d %s %s\n", hop.StatusCode, hop.Method, hop.URL)
 	}
-	fmt.Fprintf(w, "← %s %s (%.2fs)\n", r.Proto, r.Status, r.Elapsed.Seconds())
+	fmt.Fprintf(&b, "← %s %s (%.2fs)\n", r.Proto, r.Status, r.Elapsed.Seconds())
 	for _, h := range r.Headers {
-		fmt.Fprintf(w, "← %s: %s\n", h.Name, maskFor(h, opts.Verbose))
+		fmt.Fprintf(&b, "← %s: %s\n", h.Name, maskFor(h, opts.Verbose))
 	}
-	fmt.Fprintln(w)
+	b.WriteString("\n")
 	if opts.Timing || opts.Verbose {
-		fmt.Fprintf(w, "← %s\n\n", formatTiming(r.Timing))
+		fmt.Fprintf(&b, "← %s\n\n", formatTiming(r.Timing))
 	}
 	if len(r.Body) == 0 {
-		fmt.Fprintln(w, "← (empty response body)")
+		b.WriteString("← (empty response body)\n")
 	}
+	return b.String()
 }
 
-// printIncluded writes the status line and headers in the plain form of an
+// formatIncluded renders the status line and headers in the plain form of an
 // HTTP response (what `curl -i` prints), followed by an empty line.
-func printIncluded(w io.Writer, r *Result, verbose bool) {
-	fmt.Fprintf(w, "%s %s\n", r.Proto, r.Status)
+func formatIncluded(r *Result, verbose bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s\n", r.Proto, r.Status)
 	for _, h := range r.Headers {
-		fmt.Fprintf(w, "%s: %s\n", h.Name, maskFor(h, verbose))
+		fmt.Fprintf(&b, "%s: %s\n", h.Name, maskFor(h, verbose))
 	}
-	fmt.Fprintln(w)
+	b.WriteString("\n")
+	return b.String()
 }
 
 // writeBody writes the response body. On a terminal a JSON body is

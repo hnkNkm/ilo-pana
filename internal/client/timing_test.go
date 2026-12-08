@@ -1,7 +1,6 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +14,7 @@ import (
 func TestDo_TimingBreakdownPlainHTTP(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(30 * time.Millisecond) // time to first byte
-		w.Write([]byte("ok"))
+		reply(w, "ok")
 	}))
 	defer srv.Close()
 
@@ -49,7 +48,7 @@ func TestDo_TimingBreakdownPlainHTTP(t *testing.T) {
 }
 
 func TestDo_TimingIsZeroForReusedConnections(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reply(w, "ok") }))
 	defer srv.Close()
 
 	c := newDoClient(t, &config.Config{URL: srv.URL})
@@ -73,7 +72,7 @@ func TestDo_TimingIsZeroForReusedConnections(t *testing.T) {
 }
 
 func TestDo_TimingIncludesTLSHandshake(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reply(w, "ok") }))
 	defer srv.Close()
 
 	c := newDoClient(t, &config.Config{URL: srv.URL})
@@ -104,15 +103,14 @@ func TestPrintResponse_ShowsTimingOnlyWhenAsked(t *testing.T) {
 		Request: RequestInfo{Method: "GET", URL: "http://x"}, Proto: "HTTP/1.1", Status: "200 OK", Body: []byte("hi"),
 		Timing: Timing{FirstByte: time.Millisecond, Total: 2 * time.Millisecond},
 	}
-	var plain, withTiming, verbose bytes.Buffer
-	printResponse(&plain, res, printOptions{})
-	printResponse(&withTiming, res, printOptions{Timing: true})
-	printResponse(&verbose, res, printOptions{Verbose: true})
+	plain := formatResponse(res, printOptions{})
+	withTiming := formatResponse(res, printOptions{Timing: true})
+	verbose := formatResponse(res, printOptions{Verbose: true})
 
-	if strings.Contains(plain.String(), "timing:") {
-		t.Errorf("timing shown without --timing:\n%s", plain.String())
+	if strings.Contains(plain, "timing:") {
+		t.Errorf("timing shown without --timing:\n%s", plain)
 	}
-	if !strings.Contains(withTiming.String(), "timing: first byte") || !strings.Contains(verbose.String(), "timing: first byte") {
-		t.Errorf("timing missing with --timing / -v:\n%s\n%s", withTiming.String(), verbose.String())
+	if !strings.Contains(withTiming, "timing: first byte") || !strings.Contains(verbose, "timing: first byte") {
+		t.Errorf("timing missing with --timing / -v:\n%s\n%s", withTiming, verbose)
 	}
 }

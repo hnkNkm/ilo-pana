@@ -58,7 +58,7 @@ func (s *Store[T]) Load(name string) (*T, error) {
 		}
 		return nil, fmt.Errorf("failed to open %s file: %w", s.kind, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }() // read-only: a close error cannot matter
 
 	var obj T
 	if err := json.NewDecoder(file).Decode(&obj); err != nil {
@@ -160,26 +160,30 @@ func (s *Store[T]) write(name string, obj *T) error {
 		return fmt.Errorf("failed to create %s file: %w", s.kind, err)
 	}
 	tmpFile := file.Name()
+	// abandon drops the temp file after a failure; its own errors cannot
+	// improve on the failure being reported.
+	abandon := func() {
+		_ = file.Close()
+		_ = os.Remove(tmpFile)
+	}
 
 	encoder := json.NewEncoder(file)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(obj); err != nil {
-		file.Close()
-		os.Remove(tmpFile)
+		abandon()
 		return fmt.Errorf("failed to encode %s: %w", s.kind, err)
 	}
 	if err := file.Sync(); err != nil {
-		file.Close()
-		os.Remove(tmpFile)
+		abandon()
 		return fmt.Errorf("failed to sync %s file: %w", s.kind, err)
 	}
 	if err := file.Close(); err != nil {
-		os.Remove(tmpFile)
+		_ = os.Remove(tmpFile)
 		return fmt.Errorf("failed to close %s file: %w", s.kind, err)
 	}
 
 	if err := os.Rename(tmpFile, filename); err != nil {
-		os.Remove(tmpFile)
+		_ = os.Remove(tmpFile)
 		return fmt.Errorf("failed to save %s file: %w", s.kind, err)
 	}
 	return nil

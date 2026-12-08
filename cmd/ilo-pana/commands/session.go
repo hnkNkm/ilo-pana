@@ -106,7 +106,10 @@ func sessionShow(args []string) {
 		os.Exit(1)
 	}
 
-	session.ShowSession(os.Stdout, sess, *verbose || *verboseLong)
+	if err := session.ShowSession(os.Stdout, sess, *verbose || *verboseLong); err != nil {
+		fmt.Fprintf(os.Stderr, "Error showing session %q: %v\n", name, err)
+		os.Exit(1)
+	}
 }
 
 func sessionClear(args []string) {

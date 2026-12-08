@@ -3,7 +3,7 @@ package session
 import (
 	"bytes"
 	"errors"
-	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -88,7 +88,9 @@ func get(t *testing.T, m *Manager, rawURL string) {
 	if err != nil {
 		t.Fatalf("GET %s error = %v", rawURL, err)
 	}
-	resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestCookiesSurviveRequestsThatSetNoCookies(t *testing.T) {
@@ -139,7 +141,7 @@ func TestRedirectHopCookiesAreRecorded(t *testing.T) {
 			http.SetCookie(w, &http.Cookie{Name: "hop", Value: "1", Path: "/"})
 			http.Redirect(w, r, "/end", http.StatusFound)
 		case "/end":
-			fmt.Fprint(w, "done")
+			reply(w, "done")
 		}
 	}))
 	defer srv.Close()
@@ -547,7 +549,9 @@ func TestShowSessionIsSortedAndShowsExpiryAndFlags(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	ShowSession(&out, s, false)
+	if err := ShowSession(&out, s, false); err != nil {
+		t.Fatal(err)
+	}
 	got := out.String()
 	if i, j := strings.Index(got, "a=aaaa****"), strings.Index(got, "z=zzzz****"); i < 0 || j < 0 || i > j {
 		t.Errorf("cookies not sorted/masked:\n%s", got)
@@ -566,8 +570,16 @@ func TestShowSessionIsSortedAndShowsExpiryAndFlags(t *testing.T) {
 	}
 
 	out.Reset()
-	ShowSession(&out, s, true)
+	if err := ShowSession(&out, s, true); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(out.String(), "z=zzzzzzzzzzzz") || !strings.Contains(out.String(), "Bearer abcdefghijkl") {
 		t.Errorf("verbose output should unmask values:\n%s", out.String())
 	}
+}
+
+// reply writes a handler's response body. A write error only means that the
+// client went away, which these tests do not care about.
+func reply(w http.ResponseWriter, body string) {
+	_, _ = io.WriteString(w, body)
 }
