@@ -48,7 +48,7 @@ func TestDo_ReturnsTheWholeExchange(t *testing.T) {
 		w.Header().Set("X-Zeta", "z")
 		w.Header().Set("X-Alpha", "a")
 		w.WriteHeader(http.StatusTeapot)
-		w.Write([]byte("short and stout"))
+		reply(w, "short and stout")
 	}))
 	defer srv.Close()
 
@@ -152,7 +152,7 @@ func TestDo_HostHeaderOverrideIsReported(t *testing.T) {
 
 func TestDo_BodyLimitFlagsTruncation(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(strings.Repeat("x", 100)))
+		reply(w, strings.Repeat("x", 100))
 	}))
 	defer srv.Close()
 
@@ -185,7 +185,7 @@ func TestDo_RecordsRedirectChain(t *testing.T) {
 		case "/b":
 			http.Redirect(w, r, "/c", http.StatusFound)
 		default:
-			w.Write([]byte("end"))
+			reply(w, "end")
 		}
 	}))
 	defer srv.Close()

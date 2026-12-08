@@ -86,7 +86,7 @@ func TestRun_FlagsAfterURLAreApplied(t *testing.T) {
 		method, ctype, host = r.Method, r.Header.Get("Content-Type"), r.Host
 		b, _ := io.ReadAll(r.Body)
 		body = string(b)
-		w.Write([]byte("response body"))
+		reply(w, "response body")
 	}))
 	defer srv.Close()
 
@@ -109,7 +109,7 @@ func TestRun_FlagsAfterURLAreApplied(t *testing.T) {
 func TestRun_SilentAndPipeFriendly(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"a":1}`))
+		reply(w, `{"a":1}`)
 	}))
 	defer srv.Close()
 
@@ -233,7 +233,7 @@ func TestRun_BodyOptionsReachTheServer(t *testing.T) {
 }
 
 func TestRun_TLSOptions(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("secure")) }))
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reply(w, "secure") }))
 	defer srv.Close()
 	env := emptyEnvFile(t)
 
@@ -263,7 +263,7 @@ func TestRun_RedirectOptions(t *testing.T) {
 			http.Redirect(w, r, "/end", http.StatusFound)
 			return
 		}
-		w.Write([]byte("end"))
+		reply(w, "end")
 	}))
 	defer srv.Close()
 	env := emptyEnvFile(t)
@@ -283,7 +283,7 @@ func TestRun_RedirectOptions(t *testing.T) {
 func TestRun_AssertFlag(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"data":{"id":42}}`))
+		reply(w, `{"data":{"id":42}}`)
 	}))
 	defer srv.Close()
 	env := emptyEnvFile(t)

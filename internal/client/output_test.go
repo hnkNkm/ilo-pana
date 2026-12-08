@@ -28,7 +28,7 @@ func jsonServer(t *testing.T) *httptest.Server {
 		w.Header().Add("Set-Cookie", "sid=abcdef123456; Path=/")
 		w.Header().Add("Set-Cookie", "other=1; Path=/")
 		w.Header().Set("X-Api-Key", "server-secret-key")
-		w.Write([]byte(jsonBody))
+		reply(w, jsonBody)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -223,7 +223,7 @@ func TestExecute_PrettyPrintsJSONOnlyOnATerminal(t *testing.T) {
 func TestExecute_NonJSONIsNeverReformatted(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
-		w.Write([]byte(`{"looks":"like json"}`))
+		reply(w, `{"looks":"like json"}`)
 	}))
 	defer srv.Close()
 	old := isTerminal
@@ -243,7 +243,7 @@ func TestExecute_BinaryBodyPassesThroughUntouched(t *testing.T) {
 	payload := []byte{0x00, 0xff, 0x10, '\r', '\n', 0x80}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Write(payload)
+		_, _ = w.Write(payload) // binary payload
 	}))
 	defer srv.Close()
 	stdout, _, err := execute(t, &config.Config{URL: srv.URL})
@@ -258,7 +258,7 @@ func TestExecute_BinaryBodyPassesThroughUntouched(t *testing.T) {
 func TestExecute_SessionWarningGoesToStderr(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "a", Value: "1", Path: "/"})
-		w.Write([]byte("body"))
+		reply(w, "body")
 	}))
 	defer srv.Close()
 	if os.Geteuid() == 0 {

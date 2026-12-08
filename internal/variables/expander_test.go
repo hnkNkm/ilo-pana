@@ -1,7 +1,6 @@
 package variables
 
 import (
-	"os"
 	"reflect"
 	"testing"
 )
@@ -74,10 +73,9 @@ func TestExpander_Expand(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Set environment variables for test
+			// Set environment variables for test (restored automatically)
 			for k, v := range tt.envVars {
-				os.Setenv(k, v)
-				defer os.Unsetenv(k)
+				t.Setenv(k, v)
 			}
 
 			expander := New()

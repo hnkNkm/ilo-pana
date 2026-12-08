@@ -29,7 +29,7 @@ func tlsServer(t *testing.T, h http.HandlerFunc) *httptest.Server {
 	return srv
 }
 
-func okHandler(w http.ResponseWriter, r *http.Request) { w.Write([]byte("secure")) }
+func okHandler(w http.ResponseWriter, r *http.Request) { reply(w, "secure") }
 
 func writeCertPEM(t *testing.T, srv *httptest.Server) string {
 	t.Helper()
@@ -142,7 +142,7 @@ func TestTLS_ClientCertificate(t *testing.T) {
 		if len(r.TLS.PeerCertificates) > 0 {
 			subject = r.TLS.PeerCertificates[0].Subject.CommonName
 		}
-		w.Write([]byte("mtls"))
+		reply(w, "mtls")
 	}))
 	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert}
 	srv.StartTLS()
@@ -185,7 +185,7 @@ func TestProxy_ExplicitProxyIsUsed(t *testing.T) {
 	var proxied string
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxied = r.Method + " " + r.URL.String()
-		w.Write([]byte("via proxy"))
+		reply(w, "via proxy")
 	}))
 	defer proxy.Close()
 
@@ -238,7 +238,7 @@ func redirectChainServer(t *testing.T, hops int) *httptest.Server {
 			http.Redirect(w, r, "/hop/"+string(rune('0'+n+1)), http.StatusFound)
 			return
 		}
-		w.Write([]byte("arrived"))
+		reply(w, "arrived")
 	}))
 	t.Cleanup(srv.Close)
 	return srv

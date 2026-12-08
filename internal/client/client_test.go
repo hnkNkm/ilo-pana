@@ -1,11 +1,9 @@
 package client
 
 import (
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +27,7 @@ func TestClientExecute(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusOK)
-				fmt.Fprint(w, `{"status":"ok"}`)
+				reply(w, `{"status":"ok"}`)
 			},
 			config: &config.Config{
 				Method:  "GET",
@@ -103,27 +101,15 @@ func TestClientExecute(t *testing.T) {
 			// Update config with test server URL
 			tt.config.URL = server.URL
 
-			// Capture stdout and stderr
-			oldStdout := os.Stdout
-			oldStderr := os.Stderr
-			rOut, wOut, _ := os.Pipe()
-			rErr, wErr, _ := os.Pipe()
-			os.Stdout = wOut
-			os.Stderr = wErr
+			// Keep the CLI output out of the test log.
+			tt.config.Silent = true
 
 			client, err := New(tt.config)
 			if err != nil {
 				t.Fatalf("New() error = %v", err)
 			}
+			client.Stdout, client.Stderr = io.Discard, io.Discard
 			err = client.Execute()
-
-			// Restore stdout and stderr
-			wOut.Close()
-			wErr.Close()
-			os.Stdout = oldStdout
-			os.Stderr = oldStderr
-			io.ReadAll(rOut)
-			io.ReadAll(rErr)
 
 			if tt.wantError {
 				if err == nil {
@@ -173,27 +159,15 @@ func TestClientWithInvalidConfig(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Capture stdout and stderr
-			oldStdout := os.Stdout
-			oldStderr := os.Stderr
-			rOut, wOut, _ := os.Pipe()
-			rErr, wErr, _ := os.Pipe()
-			os.Stdout = wOut
-			os.Stderr = wErr
+			// Keep the CLI output out of the test log.
+			tt.config.Silent = true
 
 			client, err := New(tt.config)
 			if err != nil {
 				t.Fatalf("New() error = %v", err)
 			}
+			client.Stdout, client.Stderr = io.Discard, io.Discard
 			err = client.Execute()
-
-			// Restore stdout and stderr
-			wOut.Close()
-			wErr.Close()
-			os.Stdout = oldStdout
-			os.Stderr = oldStderr
-			io.ReadAll(rOut)
-			io.ReadAll(rErr)
 
 			if tt.wantError {
 				if err == nil {
@@ -250,7 +224,7 @@ func TestExecuteFailStatus(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tt.statusCode)
-				w.Write([]byte(`{"error":"test"}`))
+				reply(w, `{"error":"test"}`)
 			}))
 			defer server.Close()
 
@@ -260,29 +234,15 @@ func TestExecuteFailStatus(t *testing.T) {
 				Headers:    map[string]string{},
 				Timeout:    5 * time.Second,
 				FailStatus: tt.failStatus,
+				Silent:     true, // keep the CLI output out of the test log
 			}
-
-			// Capture stdout and stderr
-			oldStdout := os.Stdout
-			oldStderr := os.Stderr
-			rOut, wOut, _ := os.Pipe()
-			rErr, wErr, _ := os.Pipe()
-			os.Stdout = wOut
-			os.Stderr = wErr
 
 			client, err := New(cfg)
 			if err != nil {
 				t.Fatalf("New() error = %v", err)
 			}
+			client.Stdout, client.Stderr = io.Discard, io.Discard
 			err = client.Execute()
-
-			// Restore stdout and stderr
-			wOut.Close()
-			wErr.Close()
-			os.Stdout = oldStdout
-			os.Stderr = oldStderr
-			io.ReadAll(rOut)
-			io.ReadAll(rErr)
 
 			if tt.wantError {
 				if err == nil {
@@ -305,7 +265,7 @@ func TestClientExecuteForGUI(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Authorization", "Bearer secret-token")
 		w.WriteHeader(http.StatusCreated)
-		fmt.Fprint(w, `{"id":1}`)
+		reply(w, `{"id":1}`)
 	}))
 	defer server.Close()
 
@@ -342,7 +302,7 @@ func TestClientExecuteForGUI(t *testing.T) {
 func BenchmarkClientExecute(b *testing.B) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"ok"}`))
+		reply(w, `{"status":"ok"}`)
 	}))
 	defer server.Close()
 
@@ -354,18 +314,12 @@ func BenchmarkClientExecute(b *testing.B) {
 	}
 
 	// Suppress output during benchmark
-	oldStdout := os.Stdout
-	oldStderr := os.Stderr
-	os.Stdout, _ = os.Open(os.DevNull)
-	os.Stderr, _ = os.Open(os.DevNull)
-	defer func() {
-		os.Stdout = oldStdout
-		os.Stderr = oldStderr
-	}()
+	cfg.Silent = true
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		client, _ := New(cfg)
+		client.Stdout, client.Stderr = io.Discard, io.Discard
 		_ = client.Execute()
 	}
 }

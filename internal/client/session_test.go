@@ -23,7 +23,7 @@ func sessionServer(t *testing.T) *httptest.Server {
 			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "abc123", Path: "/"})
 			http.Redirect(w, r, "/landing", http.StatusFound)
 		default:
-			w.Write([]byte("cookie=" + r.Header.Get("Cookie")))
+			reply(w, "cookie="+r.Header.Get("Cookie"))
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -107,7 +107,7 @@ func TestSession_CorruptFileFailsNewAndIsKept(t *testing.T) {
 
 func TestSession_SaveHeadersPersistsConfigHeaders(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(r.Header.Get("X-Env")))
+		reply(w, r.Header.Get("X-Env"))
 	}))
 	defer srv.Close()
 	dir := filepath.Join(t.TempDir(), "sessions")

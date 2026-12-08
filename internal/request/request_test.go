@@ -63,17 +63,10 @@ func TestValidateURL(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Capture stderr to check for warnings
-			oldStderr := os.Stderr
-			r, w, _ := os.Pipe()
-			os.Stderr = w
-
-			err := ValidateURL(tt.url)
-
-			w.Close()
-			os.Stderr = oldStderr
-
-			output, _ := io.ReadAll(r)
+			// Collect the warnings to check for them
+			var warnings bytes.Buffer
+			err := validateURL(tt.url, &warnings)
+			output := warnings.Bytes()
 			if strings.Contains(tt.url, "localhost") || strings.Contains(tt.url, "127.0.0.1") {
 				if !strings.Contains(string(output), "Warning: Connecting to local address") {
 					t.Errorf("Expected localhost warning for URL %q", tt.url)
@@ -272,7 +265,7 @@ func TestBuildMultipart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open file part: %v", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read-only
 	data, _ := io.ReadAll(f)
 	if string(data) != "hello" {
 		t.Errorf("file content = %q, want hello", data)
@@ -437,7 +430,9 @@ func TestBuild_HostHeaderReachesTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if gotHost != "example.org" {
 		t.Errorf("server saw Host %q, want example.org", gotHost)
 	}
@@ -480,8 +475,11 @@ func TestBuild_SilentSuppressesLocalAddressWarning(t *testing.T) {
 		}
 		os.Stderr = w
 		_, buildErr := Build(&config.Config{Method: "GET", URL: "http://127.0.0.1:1/", Silent: silent})
-		w.Close()
+		closeErr := w.Close()
 		os.Stderr = old
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
 		out, _ := io.ReadAll(r)
 		if buildErr != nil {
 			t.Fatal(buildErr)
