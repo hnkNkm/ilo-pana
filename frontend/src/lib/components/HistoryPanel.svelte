@@ -29,8 +29,9 @@
 				<div class="group flex items-start gap-0.5 rounded-md hover:bg-accent focus-within:bg-accent">
 					<button
 						class="flex min-w-0 flex-1 flex-col gap-0.5 rounded-md px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-						onclick={() => app.restoreHistory(entry)}
-						title={`Restore ${entry.method} ${entry.url}`}
+						onclick={(e) => app.restoreHistory(entry, e.metaKey || e.ctrlKey)}
+						onauxclick={(e) => e.button === 1 && app.restoreHistory(entry, true)}
+						title={`Restore ${entry.method} ${entry.url} (Cmd/Ctrl-click: in a new tab)`}
 					>
 						<span class="flex items-center gap-2">
 							<span class={`text-[11px] font-bold ${methodColorClass(entry.method)}`}>{entry.method}</span>

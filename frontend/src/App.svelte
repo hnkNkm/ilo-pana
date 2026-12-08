@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import SplitView from '$lib/components/SplitView.svelte';
 	import RequestEditor from '$lib/components/RequestEditor.svelte';
 	import ResponseViewer from '$lib/components/ResponseViewer.svelte';
@@ -12,17 +12,18 @@
 	import { Toaster } from '$lib/components/ui/sonner';
 	import EnvironmentDialog from '$lib/components/EnvironmentDialog.svelte';
 	import { confirm } from '$lib/state/confirm.svelte';
-	import { isTypingTarget, matchShortcut } from '$lib/shortcuts';
+	import TabStrip from '$lib/components/TabStrip.svelte';
+	import { isTypingTarget, matchShortcut, matchTabShortcut, type KeyInfo } from '$lib/shortcuts';
 	import { dragHasFiles } from '$lib/import-detect';
 	import { debounce } from '$lib/debounce';
-	import { loadWorkingDraft, saveWorkingDraft } from '$lib/working-draft';
+	import { loadTabs, saveTabs } from '$lib/tabs-persistence';
 	import { app } from '$lib/state/app.svelte';
 	import { request } from '$lib/state/request.svelte';
 	import { ui } from '$lib/state/ui.svelte';
 
-	// Restore the previous session's working draft before the first render.
-	const previous = loadWorkingDraft(localStorage);
-	if (previous) request.restoreWorking(previous);
+	// Restore the previous session's tabs (or its single working draft) before the first render.
+	const previous = loadTabs(localStorage);
+	if (previous) app.tabs.restore(previous);
 
 	// Keep the selected environment's variables at hand for previews and completion.
 	$effect(() => {
@@ -30,16 +31,21 @@
 		void app.syncEnvironmentVariables();
 	});
 
-	// Persist the working draft (debounced) so unsent edits survive a restart.
-	const persistDraft = debounce(() => saveWorkingDraft(localStorage, request.snapshot(), request.isDirty), 500);
+	// Persist the open tabs (debounced) so unsent edits survive a restart.
+	const persistDraft = debounce(() => saveTabs(localStorage, app.tabs.snapshot(), app.tabs.activeIndex), 500);
 	$effect(() => {
-		request.snapshot();
-		request.isDirty;
+		app.tabs.snapshot();
+		app.tabs.activeIndex;
 		persistDraft();
 	});
 
+	async function focusUrlSoon() {
+		await tick();
+		document.getElementById('request-url')?.focus();
+	}
+
 	function handleKeydown(e: KeyboardEvent) {
-		const shortcut = matchShortcut({
+		const info: KeyInfo = {
 			key: e.key,
 			metaKey: e.metaKey,
 			ctrlKey: e.ctrlKey,
@@ -47,10 +53,35 @@
 			shiftKey: e.shiftKey,
 			isComposing: e.isComposing,
 			typing: isTypingTarget(e.target as HTMLElement | null),
-		});
-		if (!shortcut) return;
+		};
 		// While a dialog is open, shortcuts must not act on the editor behind it.
 		const modalOpen = ui.saveDialogOpen || ui.environmentDialogOpen || ui.shortcutsOpen || confirm.pending !== null;
+		const tabShortcut = matchTabShortcut(info);
+		if (tabShortcut) {
+			if (modalOpen) return;
+			e.preventDefault();
+			switch (tabShortcut.kind) {
+				case 'new':
+					app.newTab();
+					void focusUrlSoon();
+					break;
+				case 'close':
+					void app.closeActiveTab();
+					break;
+				case 'next':
+					app.tabs.cycle(1);
+					break;
+				case 'prev':
+					app.tabs.cycle(-1);
+					break;
+				case 'number':
+					app.tabs.activateNumber(tabShortcut.n);
+					break;
+			}
+			return;
+		}
+		const shortcut = matchShortcut(info);
+		if (!shortcut) return;
 		if (modalOpen) return;
 		if (shortcut === 'cancel') {
 			// Esc only belongs to the app while a request is running.
@@ -147,17 +178,20 @@
 			<Sidebar />
 		{/if}
 		<main class="flex min-h-0 min-w-0 flex-1 flex-col">
-			<SplitView ratio={ui.splitRatio} oncommit={(r) => ui.setSplitRatio(r)} label="Resize the request and response panes">
-				{#snippet top()}
-					<!-- the request pane scrolls on its own; the URL bar stays pinned inside it -->
-					<div class="h-full overflow-y-auto" data-testid="request-pane">
-						<RequestEditor />
-					</div>
-				{/snippet}
-				{#snippet bottom()}
-					<ResponseViewer result={app.lastResult} />
-				{/snippet}
-			</SplitView>
+			<TabStrip />
+			<div id="request-tabpanel" role="tabpanel" aria-labelledby={`request-tab-${app.tabs.active.id}`} class="flex min-h-0 flex-1 flex-col">
+				<SplitView ratio={ui.splitRatio} oncommit={(r) => ui.setSplitRatio(r)} label="Resize the request and response panes">
+					{#snippet top()}
+						<!-- the request pane scrolls on its own; the URL bar stays pinned inside it -->
+						<div class="h-full overflow-y-auto" data-testid="request-pane">
+							<RequestEditor />
+						</div>
+					{/snippet}
+					{#snippet bottom()}
+						<ResponseViewer result={app.lastResult} />
+					{/snippet}
+				</SplitView>
+			</div>
 		</main>
 	</div>
 </div>
