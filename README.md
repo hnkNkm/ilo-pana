@@ -247,18 +247,44 @@ A plain HTTP 4xx/5xx response is not an error unless you pass `--fail`.
 
 ## Desktop GUI
 
-The GUI (built with `wails build`, see above) covers the day-to-day workflow on top of the same core:
+The GUI (built with `wails build`, see above) covers the day-to-day workflow on top of the same core.
 
-- request editor with method, URL, query parameters, headers, JSON/raw/form/multipart bodies and authentication, plus a response viewer (formatted body or JSON tree, headers, status, elapsed time);
-- **collections** of saved requests, with export and import as JSON files;
-- **environments** (named variable sets such as dev/staging/prod) selectable per request;
-- request **history**;
-- import from **OpenAPI** 3.x/Swagger 2 specs and from **cURL** commands, and export of a request as a cURL command;
-- **assertions** on the response, using the same rule kinds as `--assert`;
-- sessions with cookies, cancelling a request in flight, saving a response to a file;
-- light and dark themes and keyboard shortcuts (press `?` in the app to list them).
+**Requests**
+- **Tabs**: open several requests side by side. Each tab keeps its own editor, response and request in flight, so you can send in one tab and keep working in another. Open tabs, including unsent edits, come back after a restart.
+- Editor with method, URL (query parameters stay in sync with the Params tab), headers, **body types** (JSON, text, XML, HTML, form URL-encoded, multipart, none; `Content-Type` follows the type without overwriting one you wrote), authentication (basic, bearer), per-request timeout and **transport options** (verify TLS, follow redirects and their limit). JSON bodies get Beautify and live validity with line and column.
+- **Variables**: `{{NAME}}` is highlighted in the URL, header values and raw bodies (defined or undefined, with a tooltip), typing `{{` completes names from the selected environment and the request's variables, and a Resolved URL line shows the result with secret-looking values masked. Header and variable rows can be switched off without deleting them, and duplicate header names are flagged.
+- **Captures (chaining)**: take a value from the response (JSON path, header, status code, body regex) into a variable, for example a login token. It is saved into the selected environment, or into the request's variables when none is selected, and the Captures tab says which before you send.
+- **Assertions** on the response, using the same rule kinds as `--assert`; sessions with cookies; cancelling a request in flight.
 
-The GUI never reads the process environment for `{{NAME}}` (so an imported collection cannot pull in your secrets); it uses the selected environment and the request's own variables. Collections and environments are stored as JSON under `~/.ilo-pana/collections/` and `~/.ilo-pana/environments/`.
+**Responses**
+- Body as Raw, Pretty (re-indented from the original text, so large integers and number formats are never altered) or a JSON tree; search in the body (Cmd/Ctrl+F with the response pane focused); bodies of 10 MB stay responsive.
+- Headers as a table (sensitive values masked, with a reveal toggle and per-row copy), **Cookies** parsed from `Set-Cookie`, **Timing** (DNS, connect, TLS, wait, download), the **Request** as it was sent (with the redirect chain), and **Captures** results.
+- Images are previewed, other binary bodies show a hex view; any body can be saved to a file.
+
+**Library**
+- **Collections** of saved requests, with export and import as JSON files; the Save dialog picks an existing collection or creates one and says when it would overwrite a request.
+- **Environments** (named variable sets such as dev/staging/prod) selectable per request.
+- **History** of the last 50 requests, grouped by day with a filter (method, URL, status such as `404` or `2xx`) and per-entry removal.
+- Import from **OpenAPI** 3.x/Swagger 2 specs, **cURL** commands and collection files (also by drag and drop), and copy a request as a cURL command.
+
+**Desktop**
+- Native open/save dialogs and clipboard access; on macOS a standard menu bar (App, File, Edit, Window).
+- Light, dark or system theme; keyboard-operable throughout, with a resizable request/response split.
+- Keyboard shortcuts (press `?` in the app to list them; Ctrl instead of Cmd on Windows and Linux):
+
+| Key | Action |
+|---|---|
+| Cmd+Enter | Send the request (Enter in the URL field too) |
+| Esc | Cancel the request in flight |
+| Cmd+S | Save the request to a collection |
+| Cmd+L | Focus the URL field |
+| Cmd+T / Cmd+W | New tab / close the tab |
+| Cmd+1 to Cmd+9 | Go to a tab (9 is the last one) |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Cmd+F | Search the response body (response pane focused) |
+| Cmd+/ or ? | Show the shortcuts |
+
+The GUI never reads the process environment for `{{NAME}}` (so an imported collection cannot pull in your secrets); it uses the selected environment and the request's own variables. Collections and environments are stored as JSON under `~/.ilo-pana/collections/` and `~/.ilo-pana/environments/`; history, open tabs and preferences stay in the app's local storage. Secrets (auth passwords and tokens, file contents) are never saved with history, tabs or collections.
 
 ## Development
 
