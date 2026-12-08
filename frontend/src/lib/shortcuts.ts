@@ -5,6 +5,7 @@ export type ShortcutId = 'send' | 'save' | 'focusUrl' | 'help' | 'cancel';
 
 /** Shortcuts handled inside a pane rather than app-wide. */
 export type PaneShortcutId = 'find';
+export type TabShortcutId = 'newTab' | 'closeTab' | 'switchTab' | 'nextTab';
 
 export interface KeyInfo {
 	key: string;
@@ -19,7 +20,7 @@ export interface KeyInfo {
 }
 
 export interface ShortcutInfo {
-	id: ShortcutId | PaneShortcutId | 'sendFromUrl';
+	id: ShortcutId | PaneShortcutId | TabShortcutId | 'sendFromUrl';
 	description: string;
 	/** Display strings per platform. */
 	mac: string;
@@ -32,6 +33,10 @@ export const SHORTCUTS: readonly ShortcutInfo[] = [
 	{ id: 'cancel', description: 'Cancel the request in flight', mac: 'Esc', other: 'Esc' },
 	{ id: 'save', description: 'Save the request to a collection', mac: '⌘S', other: 'Ctrl+S' },
 	{ id: 'focusUrl', description: 'Focus the URL field', mac: '⌘L', other: 'Ctrl+L' },
+	{ id: 'newTab', description: 'New request tab', mac: '⌘T', other: 'Ctrl+T' },
+	{ id: 'closeTab', description: 'Close the tab (Delete on a focused tab too)', mac: '⌘W', other: 'Ctrl+W' },
+	{ id: 'switchTab', description: 'Go to tab 1–8 (9: the last tab)', mac: '⌘1…⌘9', other: 'Ctrl+1…Ctrl+9' },
+	{ id: 'nextTab', description: 'Next / previous tab', mac: '⌃Tab / ⌃⇧Tab', other: 'Ctrl+Tab / Ctrl+Shift+Tab' },
 	{ id: 'find', description: 'Search the response body (with the response pane focused)', mac: '⌘F', other: 'Ctrl+F' },
 	{ id: 'help', description: 'Show keyboard shortcuts', mac: '? or ⌘/', other: '? or Ctrl+/' },
 ];
@@ -83,4 +88,31 @@ export function matchShortcut(e: KeyInfo): ShortcutId | null {
 /** Cmd/Ctrl+F, for the response pane's search. */
 export function isFindShortcut(e: Pick<KeyInfo, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'isComposing'>): boolean {
 	return !e.isComposing && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f';
+}
+
+export type TabShortcut =
+	| { kind: 'new' }
+	| { kind: 'close' }
+	| { kind: 'next' }
+	| { kind: 'prev' }
+	/** 1-based: 1..8 the Nth tab, 9 the last. */
+	| { kind: 'number'; n: number };
+
+/**
+ * Tab shortcuts: Cmd/Ctrl+T new, Cmd/Ctrl+W close, Cmd/Ctrl+1..9 go to a tab,
+ * Ctrl+Tab / Ctrl+Shift+Tab (also Ctrl+PageDown / PageUp) next and previous.
+ */
+export function matchTabShortcut(e: KeyInfo): TabShortcut | null {
+	if (e.isComposing || e.altKey) return null;
+	if (e.ctrlKey && !e.metaKey) {
+		if (e.key === 'Tab') return { kind: e.shiftKey ? 'prev' : 'next' };
+		if (!e.shiftKey && e.key === 'PageDown') return { kind: 'next' };
+		if (!e.shiftKey && e.key === 'PageUp') return { kind: 'prev' };
+	}
+	if (!(e.metaKey || e.ctrlKey) || e.shiftKey) return null;
+	const key = e.key.toLowerCase();
+	if (key === 't') return { kind: 'new' };
+	if (key === 'w') return { kind: 'close' };
+	if (/^[1-9]$/.test(key)) return { kind: 'number', n: Number(key) };
+	return null;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isFindShortcut, isMacPlatform, isTypingTarget, matchShortcut, shortcutLabel, SHORTCUTS, type KeyInfo } from './shortcuts';
+import { isFindShortcut, isMacPlatform, matchTabShortcut, isTypingTarget, matchShortcut, shortcutLabel, SHORTCUTS, type KeyInfo } from './shortcuts';
 
 function key(key: string, over: Partial<KeyInfo> = {}): KeyInfo {
 	return { key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, typing: false, ...over };
@@ -61,7 +61,7 @@ describe('labels and platform', () => {
 	it('shows platform-specific labels', () => {
 		expect(shortcutLabel('send', true)).toBe('⌘⏎');
 		expect(shortcutLabel('send', false)).toBe('Ctrl+Enter');
-		expect(SHORTCUTS.map((s) => s.id)).toEqual(['send', 'sendFromUrl', 'cancel', 'save', 'focusUrl', 'find', 'help']);
+		expect(SHORTCUTS.map((s) => s.id)).toEqual(['send', 'sendFromUrl', 'cancel', 'save', 'focusUrl', 'newTab', 'closeTab', 'switchTab', 'nextTab', 'find', 'help']);
 	});
 
 	it('detects macOS', () => {
@@ -81,5 +81,38 @@ describe('isFindShortcut', () => {
 		expect(isFindShortcut(key('f', { metaKey: true, altKey: true }))).toBe(false);
 		expect(isFindShortcut(key('f', { metaKey: true, isComposing: true }))).toBe(false);
 		expect(matchShortcut(key('f', { metaKey: true }))).toBeNull(); // not an app-wide shortcut
+	});
+});
+
+describe('matchTabShortcut', () => {
+	it('Cmd or Ctrl with T, W and the digits', () => {
+		expect(matchTabShortcut(key('t', { metaKey: true }))).toEqual({ kind: 'new' });
+		expect(matchTabShortcut(key('T', { ctrlKey: true }))).toEqual({ kind: 'new' });
+		expect(matchTabShortcut(key('w', { metaKey: true, typing: true }))).toEqual({ kind: 'close' });
+		expect(matchTabShortcut(key('1', { metaKey: true }))).toEqual({ kind: 'number', n: 1 });
+		expect(matchTabShortcut(key('9', { ctrlKey: true }))).toEqual({ kind: 'number', n: 9 });
+		expect(matchTabShortcut(key('0', { metaKey: true }))).toBeNull();
+	});
+
+	it('Ctrl+Tab and Ctrl+Shift+Tab (and Page Down / Up) cycle', () => {
+		expect(matchTabShortcut(key('Tab', { ctrlKey: true }))).toEqual({ kind: 'next' });
+		expect(matchTabShortcut(key('Tab', { ctrlKey: true, shiftKey: true }))).toEqual({ kind: 'prev' });
+		expect(matchTabShortcut(key('PageDown', { ctrlKey: true }))).toEqual({ kind: 'next' });
+		expect(matchTabShortcut(key('PageUp', { ctrlKey: true }))).toEqual({ kind: 'prev' });
+	});
+
+	it('leaves plain keys, Shift and Alt variants and composition alone', () => {
+		expect(matchTabShortcut(key('t'))).toBeNull();
+		expect(matchTabShortcut(key('Tab'))).toBeNull();
+		expect(matchTabShortcut(key('t', { metaKey: true, shiftKey: true }))).toBeNull();
+		expect(matchTabShortcut(key('w', { metaKey: true, altKey: true }))).toBeNull();
+		expect(matchTabShortcut(key('1', { metaKey: true, isComposing: true }))).toBeNull();
+		expect(matchTabShortcut(key('Tab', { metaKey: true }))).toBeNull();
+	});
+
+	it('does not collide with the app-wide shortcuts', () => {
+		expect(matchShortcut(key('t', { metaKey: true }))).toBeNull();
+		expect(matchTabShortcut(key('s', { metaKey: true }))).toBeNull();
+		expect(matchTabShortcut(key('l', { metaKey: true }))).toBeNull();
 	});
 });

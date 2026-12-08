@@ -38,6 +38,7 @@ import { isSensitiveHeader, resetSensitiveRules } from '../sensitive-headers';
 import { confirm } from './confirm.svelte';
 import { AppState } from './app.svelte';
 import { RequestState } from './request.svelte';
+import { TabsState } from './tabs.svelte';
 
 const sendRequest = vi.mocked(client.sendRequest);
 const ask = vi.mocked(confirm.ask);
@@ -76,7 +77,7 @@ beforeEach(() => {
 	req = new RequestState();
 	req.url = 'https://e.com/start';
 	req.markClean();
-	app = new AppState(req);
+	app = new AppState(new TabsState(req));
 });
 
 describe('AppState.send', () => {
@@ -653,5 +654,134 @@ describe('captures after a response', () => {
 		sendRequest.mockRejectedValueOnce(new Error('connection refused'));
 		await app.send();
 		expect(client.saveEnvironment).not.toHaveBeenCalled();
+	});
+});
+
+describe('request tabs', () => {
+	function deferred<T>() {
+		let resolve!: (value: T) => void;
+		const promise = new Promise<T>((r) => (resolve = r));
+		return { promise, resolve };
+	}
+
+	it('a request keeps running in its tab while another tab is shown, and results never mix', async () => {
+		const slow = deferred<client.ExecuteResult>();
+		sendRequest.mockReturnValueOnce(slow.promise);
+		const tabA = app.tab;
+		req.url = 'https://e.com/a';
+		const sending = app.send();
+		expect(tabA.isLoading).toBe(true);
+
+		app.newTab();
+		const tabB = app.tab;
+		expect(tabB).not.toBe(tabA);
+		expect(app.isLoading).toBe(false); // the shown tab is idle
+		tabB.req.url = 'https://e.com/b';
+		sendRequest.mockResolvedValueOnce(response(404, 'b-body'));
+		await app.send();
+		expect(app.lastResult).toMatchObject({ kind: 'response', statusCode: 404, body: 'b-body' });
+		expect(tabA.isLoading).toBe(true);
+
+		slow.resolve(response(200, 'a-body'));
+		await sending;
+		expect(tabA.lastResult).toMatchObject({ kind: 'response', statusCode: 200, body: 'a-body' });
+		expect(tabB.lastResult).toMatchObject({ statusCode: 404, body: 'b-body' });
+		// switching shows each tab's own result
+		app.tabs.activate(tabA.id);
+		expect(app.lastResult).toMatchObject({ body: 'a-body' });
+		app.tabs.activate(tabB.id);
+		expect(app.lastResult).toMatchObject({ body: 'b-body' });
+	});
+
+	it('cancel only stops the shown tab', async () => {
+		const never = new Promise<client.ExecuteResult>(() => {});
+		sendRequest.mockReturnValue(never);
+		vi.mocked(client.cancelRequest).mockResolvedValue(true);
+		const tabA = app.tab;
+		req.url = 'https://e.com/a';
+		void app.send();
+		app.newTab();
+		app.tab.req.url = 'https://e.com/b';
+		void app.send();
+		expect(tabA.isLoading && app.tab.isLoading).toBe(true);
+		app.cancel(); // tab B is shown
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(app.tab.isLoading).toBe(false);
+		expect(app.tab.lastResult.kind).toBe('cancelled');
+		expect(tabA.isLoading).toBe(true);
+		expect(tabA.lastResult.kind).toBe('none');
+	});
+
+	it('history is shared and records each tab\'s request', async () => {
+		sendRequest.mockResolvedValue(response());
+		req.url = 'https://e.com/a';
+		await app.send();
+		app.newTab();
+		app.tab.req.url = 'https://e.com/b';
+		await app.send();
+		expect(app.history.map((h) => h.url)).toEqual(['https://e.com/b', 'https://e.com/a']);
+	});
+
+	it('opening from history goes to the shown tab, or to a new one', async () => {
+		const entry = { ...emptyDraft(), url: 'https://e.com/old', timestamp: 1 };
+		await app.restoreHistory(entry);
+		expect(app.tabs.all).toHaveLength(1);
+		expect(req.url).toBe('https://e.com/old');
+		await app.restoreHistory({ ...entry, url: 'https://e.com/other' }, true);
+		expect(app.tabs.all).toHaveLength(2);
+		expect(app.tab.req.url).toBe('https://e.com/other');
+		expect(req.url).toBe('https://e.com/old'); // the first tab is untouched
+		await app.loadSavedRequest({ name: 'get-pet', method: 'GET', url: 'https://e.com/pets' } as unknown as client.SavedRequest, 'api', true);
+		expect(app.tabs.all).toHaveLength(3);
+		expect(app.tab.title).toBe('get-pet');
+		expect(app.savedAs).toEqual({ collection: 'api', name: 'get-pet' });
+	});
+
+	it('closing a tab with unsent edits asks first; a clean tab closes at once', async () => {
+		app.newTab();
+		const dirty = app.tab;
+		dirty.req.url = 'https://e.com/edited';
+		ask.mockResolvedValueOnce(false);
+		await app.closeTab(dirty.id);
+		expect(app.tabs.all).toHaveLength(2);
+		expect(ask).toHaveBeenCalledWith(expect.objectContaining({ title: 'Close tab with unsaved changes?' }));
+		ask.mockResolvedValueOnce(true);
+		await app.closeTab(dirty.id);
+		expect(app.tabs.all).toHaveLength(1);
+
+		app.newTab();
+		const clean = app.tab;
+		ask.mockClear();
+		await app.closeTab(clean.id);
+		expect(ask).not.toHaveBeenCalled();
+		expect(app.tabs.all).toHaveLength(1);
+	});
+
+	it('closing a tab cancels its request in flight', async () => {
+		sendRequest.mockReturnValue(new Promise<client.ExecuteResult>(() => {}));
+		vi.mocked(client.cancelRequest).mockResolvedValue(true);
+		app.newTab();
+		const running = app.tab;
+		running.req.url = 'https://e.com/slow';
+		void app.send();
+		expect(running.isLoading).toBe(true);
+		ask.mockResolvedValue(true);
+		await app.closeTab(running.id);
+		await vi.waitFor(() => expect(running.isLoading).toBe(false));
+		expect(app.tabs.all).toHaveLength(1);
+	});
+
+	it('captures from a response are written for the tab that sent it, not the one shown now', async () => {
+		const slow = deferred<client.ExecuteResult>();
+		sendRequest.mockReturnValueOnce(slow.promise);
+		const tabA = app.tab;
+		req.url = 'https://e.com/login';
+		const sending = app.send();
+		app.newTab();
+		slow.resolve({ ...response(), captures: [{ variable: 'TOKEN', ok: true, value: 'abc', message: '' }] } as unknown as client.ExecuteResult);
+		await sending;
+		expect(tabA.req.variables.map((v) => [v.key, v.value])).toEqual([['TOKEN', 'abc']]);
+		expect(app.tab.req.variables).toEqual([]);
 	});
 });

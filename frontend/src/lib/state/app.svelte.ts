@@ -56,6 +56,7 @@ import {
 } from '../importers';
 import { collectionNameFromJson, wouldOverwriteRequest, wouldReplaceCollection } from '../collection-rules';
 import { notify } from '../notify';
+import { MAX_TABS } from '../tabs-persistence';
 import { setSensitiveRules } from '../sensitive-headers';
 import { mergeVariables, rowsToVariableMap, type VariableMap } from '../variables';
 import { newKeyValueRow } from '../rows';
@@ -63,7 +64,9 @@ import { fromSavedRequest, type RequestDraft } from '../request-draft';
 import { draftHasBody } from '../request-rules';
 import { applyError, CANCELLED_RESULT, NO_RESULT, responseResult, type LastResult } from '../response-state';
 import { confirm } from './confirm.svelte';
-import { request, type RequestState } from './request.svelte';
+import type { RequestState } from './request-state.svelte';
+import type { RequestTab } from './tab.svelte';
+import { tabs as defaultTabs, type TabsState } from './tabs.svelte';
 import { ui } from './ui.svelte';
 
 const CANCELLED = Symbol('cancelled');
@@ -71,14 +74,12 @@ const CANCELLED = Symbol('cancelled');
 const storage = typeof localStorage === 'undefined' ? null : localStorage;
 
 export class AppState {
-	lastResult = $state<LastResult>(NO_RESULT);
-	isLoading = $state(false);
+	/** The open request tabs; every send, load and save acts on the active one unless a tab is named. */
+	readonly tabs: TabsState;
 	history = $state<HistoryEntry[]>(loadHistory(storage));
 	historyUrls = $derived([...new Set(this.history.map((h) => h.url))]);
 	/** Variables of the selected environment (for the resolved-URL preview, tooltips and completion). */
 	environmentVariables = $state<VariableMap>({});
-	/** The collection request the editor was loaded from or last saved as, to prefill the Save dialog. */
-	savedAs = $state<{ collection: string; name: string } | null>(null);
 	private environmentLoad = 0;
 
 	/** Every variable a request would see: the environment's, overridden by the request's own enabled ones. */
@@ -95,30 +96,58 @@ export class AppState {
 	/** The capture sources the backend supports. */
 	captureSources = $state<CaptureSourceInfo[]>([]);
 	private sendSeq = 0;
-	private shownSend = 0;
 	collections = $state<Collection[]>([]);
 
-	private readonly req: RequestState;
+	constructor(tabs: TabsState) {
+		this.tabs = tabs;
+	}
 
-	constructor(req: RequestState) {
-		this.req = req;
+	// ---- The active tab ------------------------------------------------------
+
+	/** The shown tab. */
+	get tab(): RequestTab {
+		return this.tabs.active;
+	}
+
+	/** The editor state of the shown tab. */
+	private get req(): RequestState {
+		return this.tabs.active.req;
+	}
+
+	get lastResult(): LastResult {
+		return this.tab.lastResult;
+	}
+
+	get isLoading(): boolean {
+		return this.tab.isLoading;
+	}
+
+	/** The collection request the shown tab was loaded from or last saved as, to prefill the Save dialog. */
+	get savedAs(): RequestTab['savedAs'] {
+		return this.tab.savedAs;
 	}
 
 	// ---- Result --------------------------------------------------------------
 
-	setError(message: string) {
-		this.lastResult = applyError(this.lastResult, message);
+	private setError(tab: RequestTab, message: string) {
+		tab.lastResult = applyError(tab.lastResult, message);
 	}
 
 	// ---- Sending -------------------------------------------------------------
 
-	/** Id of the request in flight (the backend can cancel it by this id). */
-	private activeRequestId: string | null = null;
-	private signalCancel: (() => void) | null = null;
+	/** Sends the shown tab's request. */
+	send(): Promise<void> {
+		return this.sendTab(this.tab);
+	}
 
-	async send() {
-		const req = this.req;
-		if (this.isLoading || !req.url.trim() || req.blockedReason) return;
+	/**
+	 * Sends a tab's request. Everything it needs (editor state, result,
+	 * cancellation) belongs to the tab, so another tab can be shown, edited
+	 * or sent meanwhile without the two mixing.
+	 */
+	private async sendTab(tab: RequestTab) {
+		const req = tab.req;
+		if (tab.isLoading || !req.url.trim() || req.blockedReason) return;
 		// Capture everything now: the user may keep editing while the request runs.
 		const draft = req.snapshot();
 		const requestId = crypto.randomUUID();
@@ -129,11 +158,11 @@ export class AppState {
 		let captured: CaptureResultInfo[] = [];
 		const sendId = ++this.sendSeq;
 		const cancelled = new Promise<typeof CANCELLED>((resolve) => {
-			this.signalCancel = () => resolve(CANCELLED);
+			tab.signalCancel = () => resolve(CANCELLED);
 		});
-		this.activeRequestId = requestId;
-		this.isLoading = true;
-		this.setError('');
+		tab.activeRequestId = requestId;
+		tab.isLoading = true;
+		this.setError(tab, '');
 
 		try {
 			const sent = sendRequest(input);
@@ -142,46 +171,51 @@ export class AppState {
 				// Do not wait for the backend to wind down; ignore how it ends.
 				sent.catch(() => {});
 				outcome = { status: 'cancelled', elapsedMs: elapsed() };
-				this.lastResult = CANCELLED_RESULT;
+				tab.lastResult = CANCELLED_RESULT;
 			} else {
 				// The backend evaluated the assertions in the same round trip.
 				const data = result.response;
 				if (!data) throw new Error('the backend returned no response');
 				outcome = { status: data.statusCode, elapsedMs: data.elapsedMs };
 				captured = result.captures ?? [];
-				this.lastResult = responseResult(data, result.assertions ?? [], captured);
-				this.shownSend = sendId;
+				tab.lastResult = responseResult(data, result.assertions ?? [], captured);
+				tab.shownSend = sendId;
 			}
 		} catch (err) {
 			if (isCancelledError(err)) {
 				outcome = { status: 'cancelled', elapsedMs: elapsed() };
-				this.lastResult = CANCELLED_RESULT;
+				tab.lastResult = CANCELLED_RESULT;
 			} else {
 				outcome = { status: 'error', elapsedMs: elapsed() };
-				this.setError(extractErrorMessage(err));
+				this.setError(tab, extractErrorMessage(err));
 			}
 		} finally {
 			// "New session" resets the stored session, so it applies to one send only.
 			req.sessionNew = false;
-			this.isLoading = false;
-			this.activeRequestId = null;
-			this.signalCancel = null;
+			tab.isLoading = false;
+			tab.activeRequestId = null;
+			tab.signalCancel = null;
 		}
 		this.recordHistory(draft, outcome);
 		// The request is now in history, so edits made before Send are not at risk.
 		req.markClean(draft);
 		const target = await this.applyCaptures(req, captured);
-		if (target && this.shownSend === sendId && this.lastResult.kind === 'response') {
-			this.lastResult = { ...this.lastResult, capturedTo: target };
+		if (target && tab.shownSend === sendId && tab.lastResult.kind === 'response') {
+			tab.lastResult = { ...tab.lastResult, capturedTo: target };
 		}
 	}
 
-	/** Aborts the request in flight; the UI leaves the loading state at once. */
+	/** Aborts the shown tab's request in flight. */
 	cancel() {
-		const id = this.activeRequestId;
-		const signal = this.signalCancel;
-		if (!this.isLoading || id === null || signal === null) return;
-		this.signalCancel = null;
+		this.cancelTab(this.tab);
+	}
+
+	/** Aborts a tab's request in flight; the UI leaves the loading state at once. */
+	cancelTab(tab: RequestTab) {
+		const id = tab.activeRequestId;
+		const signal = tab.signalCancel;
+		if (!tab.isLoading || id === null || signal === null) return;
+		tab.signalCancel = null;
 		signal();
 		// The backend registers the request just after Send; retry once if the
 		// cancel raced ahead of it.
@@ -222,12 +256,53 @@ export class AppState {
 	}
 
 	private load(draft: RequestDraft) {
-		this.savedAs = null;
+		this.tab.savedAs = null;
 		this.req.apply(draft);
 		this.req.markClean();
-		this.lastResult = NO_RESULT;
+		this.tab.lastResult = NO_RESULT;
 		// A restored request that carries a body opens on the Body tab.
 		if (draftHasBody(draft)) ui.requestTab = 'body';
+	}
+
+	// ---- Tabs ----------------------------------------------------------------
+
+	/** Opens a blank tab and shows it. */
+	newTab() {
+		if (!this.tabs.open()) this.tellTabLimit();
+	}
+
+	private openInNewTab(draft: RequestDraft, savedAs: RequestTab['savedAs']) {
+		if (!this.tabs.open(draft, { savedAs })) {
+			this.tellTabLimit();
+			return;
+		}
+		// A request that carries a body opens on the Body tab.
+		if (draftHasBody(draft)) ui.requestTab = 'body';
+	}
+
+	private tellTabLimit() {
+		notify.warning(`At most ${MAX_TABS} tabs can be open. Close one first.`);
+	}
+
+	/** Closes a tab, asking first when it has edits that were not sent or saved; its request in flight is cancelled. */
+	async closeTab(id: string) {
+		const tab = this.tabs.all.find((t) => t.id === id);
+		if (!tab) return;
+		if (tab.isDirty) {
+			const close = await confirm.ask({
+				title: 'Close tab with unsaved changes?',
+				description: `"${tab.title}" has edits that were not sent or saved. Closing it discards them.`,
+				confirmLabel: 'Close tab',
+				destructive: true,
+			});
+			if (!close) return;
+		}
+		this.cancelTab(tab);
+		this.tabs.close(id);
+	}
+
+	closeActiveTab() {
+		return this.closeTab(this.tabs.active.id);
 	}
 
 	// ---- History -------------------------------------------------------------
@@ -238,7 +313,12 @@ export class AppState {
 		saveHistory(this.history, storage);
 	}
 
-	async restoreHistory(entry: HistoryEntry) {
+	/** Restores a history entry into the shown tab, or into a new one (`inNewTab`). */
+	async restoreHistory(entry: HistoryEntry, inNewTab = false) {
+		if (inNewTab) {
+			this.openInNewTab(entry, null);
+			return;
+		}
 		if (!(await this.confirmDiscard())) return;
 		this.load(entry);
 	}
@@ -318,8 +398,8 @@ export class AppState {
 		try {
 			const names = await listEnvironments();
 			this.environments = names;
-			if (this.req.environment && !names.includes(this.req.environment)) {
-				this.req.environment = '';
+			for (const tab of this.tabs.all) {
+				if (tab.req.environment && !names.includes(tab.req.environment)) tab.req.environment = '';
 			}
 		} catch {
 			// environments just won't load
@@ -380,10 +460,14 @@ export class AppState {
 		}
 	}
 
-	async loadSavedRequest(req: SavedRequest, collectionName?: string) {
+	async loadSavedRequest(req: SavedRequest, collectionName?: string, inNewTab = false) {
+		if (inNewTab) {
+			this.openInNewTab(fromSavedRequest(req), collectionName ? { collection: collectionName, name: req.name } : null);
+			return;
+		}
 		if (!(await this.confirmDiscard())) return;
 		this.load(fromSavedRequest(req));
-		if (collectionName) this.savedAs = { collection: collectionName, name: req.name };
+		if (collectionName) this.tab.savedAs = { collection: collectionName, name: req.name };
 	}
 
 	saveCurrentRequest(collectionName: string, requestName: string): Promise<boolean> {
@@ -400,7 +484,7 @@ export class AppState {
 			const draft = this.req.snapshot();
 			const message = await saveDraftToCollection(collectionName, requestName, draft);
 			this.req.markClean(draft);
-			this.savedAs = { collection: collectionName.trim(), name: requestName.trim() };
+			this.tab.savedAs = { collection: collectionName.trim(), name: requestName.trim() };
 			return message;
 		}, true);
 	}
@@ -525,4 +609,4 @@ export class AppState {
 	}
 }
 
-export const app = new AppState(request);
+export const app = new AppState(defaultTabs);
