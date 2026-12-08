@@ -204,6 +204,7 @@ export namespace collection {
 	    environment?: string;
 	    assertions?: SavedAssertion[];
 	    auth?: SavedAuth;
+	    captures?: capture.Rule[];
 	    insecure?: boolean;
 	    noFollow?: boolean;
 	    maxRedirects?: number;
@@ -233,6 +234,7 @@ export namespace collection {
 	        this.environment = source["environment"];
 	        this.assertions = this.convertValues(source["assertions"], SavedAssertion);
 	        this.auth = this.convertValues(source["auth"], SavedAuth);
+	        this.captures = this.convertValues(source["captures"], capture.Rule);
 	        this.insecure = source["insecure"];
 	        this.noFollow = source["noFollow"];
 	        this.maxRedirects = source["maxRedirects"];

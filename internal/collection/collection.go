@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"ilo-pana/internal/capture"
 )
 
 // SavedRequest is a named, reusable request. It stores the full editor state
@@ -37,6 +39,9 @@ type SavedRequest struct {
 	Assertions  []SavedAssertion `json:"assertions,omitempty"`
 	// Auth records the auth type and username; the secret is never stored.
 	Auth *SavedAuth `json:"auth,omitempty"`
+
+	// Captures take values from the response into variables (request chaining).
+	Captures []capture.Rule `json:"captures,omitempty"`
 
 	// Insecure skips TLS certificate verification when the request is sent.
 	Insecure bool `json:"insecure,omitempty"`

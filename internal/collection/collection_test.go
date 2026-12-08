@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ilo-pana/internal/capture"
 	"ilo-pana/internal/jsonstore"
 )
 
@@ -192,6 +193,10 @@ func fullRequest() SavedRequest {
 		Insecure:     true,
 		NoFollow:     true,
 		MaxRedirects: 3,
+		Captures: []capture.Rule{
+			{Variable: "USER_ID", Source: capture.SourceJSONPath, Expression: "data.user.id"},
+			{Variable: "STATUS", Source: capture.SourceStatus},
+		},
 	}
 }
 
@@ -228,7 +233,7 @@ func TestSavedRequestNeverStoresSecrets(t *testing.T) {
 
 func TestSavedRequestOmitsEmptyOptionalFields(t *testing.T) {
 	out, _ := json.Marshal(SavedRequest{Name: "n", Method: "GET", URL: "u"})
-	for _, key := range []string{"bodyFormat", "formFields", "timeoutSec", "sessionName", "environment", "assertions", "auth", "insecure", "noFollow", "maxRedirects"} {
+	for _, key := range []string{"bodyFormat", "formFields", "timeoutSec", "sessionName", "environment", "assertions", "auth", "insecure", "noFollow", "maxRedirects", "captures"} {
 		if strings.Contains(string(out), `"`+key+`"`) {
 			t.Errorf("empty %s should be omitted: %s", key, out)
 		}
@@ -299,5 +304,35 @@ func TestDisabledRowsRoundTripAndOldFilesStillLoad(t *testing.T) {
 	}
 	if r, _ := old.Find("r"); r.Headers["A"] != "1" || r.DisabledHeaders != nil || r.DisabledVariables != nil {
 		t.Errorf("old file: %+v", r)
+	}
+}
+
+func TestSavedRequestCapturesRoundTripAndOldFilesHaveNone(t *testing.T) {
+	req := fullRequest()
+	c := &Collection{Name: "api"}
+	c.Upsert(req)
+	out, err := c.ToJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	compact, _ := json.Marshal(req)
+	if !strings.Contains(string(compact), `"captures":[{"variable":"USER_ID","source":"json_path","expression":"data.user.id"},{"variable":"STATUS","source":"status"}]`) {
+		t.Errorf("captures are stored as rules: %s", compact)
+	}
+	back, err := UnmarshalJSON(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := back.Find("upload")
+	if !reflect.DeepEqual(got.Captures, req.Captures) {
+		t.Errorf("captures = %+v, want %+v", got.Captures, req.Captures)
+	}
+
+	old, err := UnmarshalJSON(`{"name":"l","requests":[{"name":"r","method":"GET","url":"u","created":"2024-01-01T00:00:00Z","updated":"2024-01-01T00:00:00Z"}],"created":"2024-01-01T00:00:00Z","updated":"2024-01-01T00:00:00Z"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := old.Find("r"); len(r.Captures) != 0 {
+		t.Errorf("an old request has captures: %+v", r.Captures)
 	}
 }
