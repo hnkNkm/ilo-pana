@@ -30,6 +30,40 @@ describe('formatJson', () => {
 	});
 });
 
+describe('formatJson output is safe for {@html}', () => {
+	// The only markup formatJson may emit is its own highlight spans.
+	const withoutHighlightSpans = (html: string) => html.replace(/<span class="text-[a-z]+">/g, '').replace(/<\/span>/g, '');
+
+	const hostile = [
+		'{"a": "<img src=x onerror=alert(1)>"}',
+		'{"<script>alert(1)</script>": 1}',
+		'{"k": "</span><img src=x onerror=alert(1)>"}',
+		'{"k": "\\u003cimg src=x onerror=alert(1)\\u003e"}',
+		'{"a": ["<svg/onload=alert(1)>", {"b": "x\\": <b>y</b>"}]}',
+		'<html><body onload="alert(1)"><script>alert(1)</script></body></html>',
+		'[1, "&lt;b&gt;", "&<>"]',
+	];
+
+	it('leaves no raw angle bracket from the response in the output', () => {
+		for (const body of hostile) {
+			const out = withoutHighlightSpans(formatJson(body));
+			expect(out, body).not.toContain('<');
+			expect(out, body).not.toContain('>');
+		}
+	});
+
+	it('renders HTML bodies and JSON string values as text', () => {
+		expect(formatJson('<img src=x onerror=alert(1)>')).toBe('&lt;img src=x onerror=alert(1)&gt;');
+		const out = formatJson('{"a": "<img src=x onerror=alert(1)>"}');
+		expect(out).toContain('&lt;img src=x onerror=alert(1)&gt;');
+		expect(out).not.toContain('<img');
+	});
+
+	it('escapes ampersands so entities in the response are shown literally', () => {
+		expect(formatJson('{"a": "&lt;b&gt;"}')).toContain('&amp;lt;b&amp;gt;');
+	});
+});
+
 describe('formatBytes', () => {
 	it('formats sizes', () => {
 		expect(formatBytes(0)).toBe('0 B');
