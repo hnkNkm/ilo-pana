@@ -26,6 +26,9 @@ type App struct {
 	collections  *service.CollectionService
 	environments *service.EnvironmentService
 	openapi      *service.OpenAPIImporter
+
+	// emit sends an event to the page; tests replace it, nil uses the Wails runtime.
+	emit func(event string, data ...any)
 }
 
 // NewApp creates a new App application struct

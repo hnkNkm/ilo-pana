@@ -15,6 +15,7 @@
 	import TabStrip from '$lib/components/TabStrip.svelte';
 	import { isTypingTarget, matchShortcut, matchTabShortcut, type KeyInfo } from '$lib/shortcuts';
 	import { dragHasFiles } from '$lib/import-detect';
+	import { onMenuAction } from '$lib/app-client';
 	import { debounce } from '$lib/debounce';
 	import { loadTabs, saveTabs } from '$lib/tabs-persistence';
 	import { app } from '$lib/state/app.svelte';
@@ -146,6 +147,15 @@
 		window.addEventListener('drop', handleDrop, true);
 		window.addEventListener('keydown', handleKeydown);
 		window.addEventListener('pagehide', persistDraft.flush);
+		const stopMenu = onMenuAction((action) => {
+			if (ui.saveDialogOpen || ui.environmentDialogOpen || ui.shortcutsOpen || confirm.pending !== null) return;
+			if (action === 'new-tab') {
+				app.newTab();
+				void focusUrlSoon();
+			} else if (action === 'close-tab') void app.closeActiveTab();
+			else if (action === 'save-request') ui.saveDialogOpen = true;
+			else ui.shortcutsOpen = true;
+		});
 		void app.refreshCollections();
 		void app.refreshEnvironments();
 		void app.refreshAssertionKinds();
@@ -153,6 +163,7 @@
 		void app.refreshSensitiveHeaders();
 		return () => {
 			stopTheme();
+			stopMenu();
 			window.removeEventListener('dragenter', handleDragEnter, true);
 			window.removeEventListener('dragover', handleDragOver, true);
 			window.removeEventListener('dragleave', handleDragLeave, true);

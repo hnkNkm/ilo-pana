@@ -3,8 +3,10 @@ package main
 import (
 	"embed"
 	"log"
+	goruntime "runtime"
 
 	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/menu"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
@@ -17,6 +19,13 @@ var assets embed.FS
 func main() {
 	// Create an instance of the app structure
 	app := NewApp()
+
+	// macOS needs a menu bar for editing shortcuts and Cmd+Q (see applicationMenu);
+	// Windows and Linux keep the window without one.
+	var appMenu *menu.Menu
+	if goruntime.GOOS == "darwin" {
+		appMenu = applicationMenu(app)
+	}
 
 	// Create application with options
 	err := wails.Run(&options.App{
@@ -34,6 +43,7 @@ func main() {
 		BackgroundColour: &options.RGBA{R: 255, G: 255, B: 255, A: 255},
 		Mac:              &mac.Options{Appearance: mac.DefaultAppearance},
 		Windows:          &windows.Options{Theme: windows.SystemDefault},
+		Menu:             appMenu,
 		// Dropped files are read by the page itself (HTML5 File API), so no file
 		// path ever reaches Go from the drop event and nothing path-based is bound.
 		DragAndDrop: &options.DragAndDrop{EnableFileDrop: false, DisableWebViewDrop: false},

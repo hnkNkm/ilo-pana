@@ -26,8 +26,9 @@ import {
 	SaveResponseToFile,
 	SensitiveHeaderRules,
 } from '$wailsjs/go/main/App';
-import { ClipboardGetText, ClipboardSetText } from '$wailsjs/runtime/runtime';
+import { ClipboardGetText, ClipboardSetText, EventsOn } from '$wailsjs/runtime/runtime';
 import type { CaptureSourceInfo } from './captures';
+import { MENU_EVENT, parseMenuAction, type MenuAction } from './menu-actions';
 import { assertion, capture, collection, config, curl, environment, response, service } from '$wailsjs/go/models';
 
 export type ResponseData = response.ResponseData;
@@ -175,6 +176,17 @@ export async function importCurl(cmd: string): Promise<CurlRequest> {
 
 export async function importOpenAPI(content: string, collectionName: string): Promise<number> {
 	return ImportOpenAPI(content, collectionName);
+}
+
+/** Calls `handler` when an item of the native menu is chosen; returns the function that stops listening. Outside Wails it does nothing. */
+export function onMenuAction(handler: (action: MenuAction) => void): () => void {
+	if (typeof window === 'undefined' || typeof (window as { runtime?: { EventsOn?: unknown } }).runtime?.EventsOn !== 'function') {
+		return () => {};
+	}
+	return EventsOn(MENU_EVENT, (payload: unknown) => {
+		const action = parseMenuAction(payload);
+		if (action) handler(action);
+	});
 }
 
 // Clipboard (Wails runtime; the webview's navigator.clipboard is unreliable)
