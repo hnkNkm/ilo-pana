@@ -76,9 +76,27 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	defer httpClient.Close()
 	httpClient.Stdout, httpClient.Stderr = stdout, stderr
-	if err := httpClient.Execute(); err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
-		return client.ExitCode(err)
+
+	var captures *capturer
+	if len(cfg.Captures) > 0 {
+		captures = &capturer{cfg: cfg}
+		httpClient.OnResult = captures.onResult
+	}
+
+	execErr := httpClient.Execute()
+	if captures != nil && !cfg.Silent {
+		captures.report(stderr)
+	}
+	if execErr != nil {
+		fmt.Fprintf(stderr, "Error: %v\n", execErr)
+		return client.ExitCode(execErr)
+	}
+	// A capture that found nothing breaks the chain: stop the script here.
+	if captures != nil {
+		if err := captures.err(); err != nil {
+			fmt.Fprintf(stderr, "Error: %v\n", err)
+			return client.ExitGeneral
+		}
 	}
 	return 0
 }
