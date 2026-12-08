@@ -136,9 +136,9 @@ func TestMarshalUnmarshalRoundTrip(t *testing.T) {
 	c := &Collection{Name: "api", Created: time.Now()}
 	c.Upsert(testRequest("one"))
 
-	json, err := c.MarshalJSON()
+	json, err := c.ToJSON()
 	if err != nil {
-		t.Fatalf("MarshalJSON failed: %v", err)
+		t.Fatalf("ToJSON failed: %v", err)
 	}
 
 	back, err := UnmarshalJSON(json)

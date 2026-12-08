@@ -62,8 +62,8 @@ func (c *Collection) Remove(name string) bool {
 	return false
 }
 
-// MarshalJSON serializes the collection to indented JSON.
-func (c *Collection) MarshalJSON() (string, error) {
+// ToJSON serializes the collection to indented JSON.
+func (c *Collection) ToJSON() (string, error) {
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("failed to encode collection: %w", err)

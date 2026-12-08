@@ -22,9 +22,9 @@ func TestEnvironmentMarshalUnmarshal(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			encoded, err := tt.env.MarshalJSON()
+			encoded, err := tt.env.ToJSON()
 			if err != nil {
-				t.Fatalf("MarshalJSON failed: %v", err)
+				t.Fatalf("ToJSON failed: %v", err)
 			}
 			decoded, err := UnmarshalJSON(encoded)
 			if err != nil {

@@ -91,7 +91,7 @@ func (s *CollectionService) Export(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return c.MarshalJSON()
+	return c.ToJSON()
 }
 
 // Import parses a JSON collection and saves it, replacing any existing one.

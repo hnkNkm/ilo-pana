@@ -18,8 +18,8 @@ type Environment struct {
 	Updated   time.Time         `json:"updated"`
 }
 
-// MarshalJSON serializes the environment to indented JSON.
-func (e *Environment) MarshalJSON() (string, error) {
+// ToJSON serializes the environment to indented JSON.
+func (e *Environment) ToJSON() (string, error) {
 	data, err := json.MarshalIndent(e, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("failed to encode environment: %w", err)
