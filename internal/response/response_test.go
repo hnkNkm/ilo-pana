@@ -2,151 +2,132 @@ package response
 
 import (
 	"bytes"
-	"net/http"
+	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestMaskSensitiveValue(t *testing.T) {
-	tests := []struct {
-		name    string
-		key     string
-		value   string
-		verbose bool
-		want    string
-	}{
-		{
-			name:    "authorization_header_masked",
-			key:     "Authorization",
-			value:   "Bearer secret-token-123456789",
-			verbose: false,
-			want:    "Bearer***MASKED***",
-		},
-		{
-			name:    "authorization_header_verbose",
-			key:     "Authorization",
-			value:   "Bearer secret-token-123456789",
-			verbose: true,
-			want:    "Bearer secret-token-123456789",
-		},
-		{
-			name:    "api_key_header_masked",
-			key:     "X-API-Key",
-			value:   "sk_live_123456789abcdef",
-			verbose: false,
-			want:    "sk_liv***MASKED***",
-		},
-		{
-			name:    "short_sensitive_value",
-			key:     "X-Auth-Token",
-			value:   "short",
-			verbose: false,
-			want:    "***MASKED***",
-		},
-		{
-			name:    "set_cookie_masked",
-			key:     "Set-Cookie",
-			value:   "session=abcdef123456; Path=/; HttpOnly",
-			verbose: false,
-			want:    "sessio***MASKED***",
-		},
-		{
-			name:    "suffix_pattern_token_masked",
-			key:     "X-Refresh-Token",
-			value:   "refresh-token-value-123",
-			verbose: false,
-			want:    "refres***MASKED***",
-		},
-		{
-			name:    "non_sensitive_header",
-			key:     "Content-Type",
-			value:   "application/json",
-			verbose: false,
-			want:    "application/json",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := &Handler{Verbose: tt.verbose}
-			got := h.maskSensitiveValue(tt.key, tt.value)
-			if got != tt.want {
-				t.Errorf("maskSensitiveValue(%q, %q) = %q, want %q", tt.key, tt.value, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestMaskValue(t *testing.T) {
-	if got := MaskValue("Set-Cookie", "session=abcdef123456"); got != "sessio***MASKED***" {
-		t.Errorf("MaskValue(Set-Cookie) = %q", got)
+	tests := []struct{ key, value, want string }{
+		{"Authorization", "Bearer secret-token-123456789", "Bearer***MASKED***"},
+		{"X-API-Key", "sk_live_123456789abcdef", "sk_liv***MASKED***"},
+		{"Set-Cookie", "session=abcdef123456", "sessio***MASKED***"},
+		{"X-Api-Key", "short", "***MASKED***"},
+		{"Content-Type", "application/json", "application/json"},
+		{"Accept", "application/json", "application/json"},
 	}
-	if got := MaskValue("X-Api-Key", "short"); got != "***MASKED***" {
-		t.Errorf("MaskValue(short) = %q", got)
-	}
-	if got := MaskValue("Accept", "application/json"); got != "application/json" {
-		t.Errorf("MaskValue(Accept) = %q", got)
-	}
-}
-
-func TestBuildData(t *testing.T) {
-	header := http.Header{
-		"Content-Type": {"application/json"},
-		"Set-Cookie":   {"a=1; Path=/", "b=2; Path=/"},
-		"X-Api-Key":    {"secret-key-value"},
-	}
-	data := New(false).BuildData(200, "200 OK", header, []byte(`{"b":1,"a":[1,2]}`), false, 1500*time.Millisecond)
-
-	if data.StatusCode != 200 || data.Status != "200 OK" || data.ElapsedMs != 1500 {
-		t.Errorf("status/elapsed = %d %q %d", data.StatusCode, data.Status, data.ElapsedMs)
-	}
-	if want := "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": 1\n}"; data.Body != want {
-		t.Errorf("Body = %q, want pretty JSON %q", data.Body, want)
-	}
-	if got := data.Headers["Set-Cookie"]; got != "a=1; P***MASKED***, b=2; P***MASKED***" {
-		t.Errorf("Set-Cookie = %q, want masked values joined with a comma", got)
-	}
-	if got := data.Headers["X-Api-Key"]; got != "secret***MASKED***" {
-		t.Errorf("X-Api-Key = %q", got)
-	}
-
-	verbose := New(true).BuildData(200, "200 OK", header, nil, false, 0)
-	if verbose.Headers["X-Api-Key"] != "secret-key-value" || verbose.Body != "" {
-		t.Errorf("verbose data = %+v", verbose)
-	}
-}
-
-func TestBuildDataTruncated(t *testing.T) {
-	body := bytes.Repeat([]byte("x"), MaxResponseSize)
-
-	jsonData := New(false).BuildData(200, "200 OK", http.Header{"Content-Type": {"application/json"}}, body, true, 0)
-	if !strings.Contains(jsonData.Body, "RESPONSE_TOO_LARGE") || !strings.Contains(jsonData.Body, "\"limit_bytes\": 10485760") {
-		t.Errorf("JSON truncation body = %q", jsonData.Body)
-	}
-	textData := New(false).BuildData(200, "200 OK", http.Header{"Content-Type": {"text/plain"}}, body, true, 0)
-	if !strings.HasPrefix(textData.Body, "[TRUNCATED RESPONSE - showing first 10 MB") || !strings.HasSuffix(textData.Body, "[... 1 bytes truncated ...]") {
-		t.Errorf("text truncation body has unexpected framing: %q ... %q", textData.Body[:60], textData.Body[len(textData.Body)-40:])
-	}
-}
-
-func BenchmarkMaskSensitiveValue(b *testing.B) {
-	testCases := []struct {
-		key   string
-		value string
-	}{
-		{"Authorization", "Bearer very-long-secret-token-123456789"},
-		{"Content-Type", "application/json"},
-		{"X-API-Key", "sk_live_abcdef123456"},
-		{"Accept", "text/html"},
-	}
-
-	h := &Handler{Verbose: false}
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		for _, tc := range testCases {
-			_ = h.maskSensitiveValue(tc.key, tc.value)
+	for _, tt := range tests {
+		if got := MaskValue(tt.key, tt.value); got != tt.want {
+			t.Errorf("MaskValue(%q, %q) = %q, want %q", tt.key, tt.value, got, tt.want)
 		}
+	}
+}
+
+func TestBuildKeepsTheResponseExactlyAsReceived(t *testing.T) {
+	// Key order, big integers, spacing and characters that encoding/json
+	// would escape (<, >, &) must survive untouched.
+	raw := "{\"b\": 1,\n \"a\":[1 , 2], \"id\":12345678901234567890, \"html\":\"<b>&\"}"
+	data := Build(Parts{
+		StatusCode:  200,
+		Status:      "200 OK",
+		Proto:       "HTTP/2.0",
+		URL:         "https://example.com/final",
+		ContentType: "application/json",
+		Body:        []byte(raw),
+		Elapsed:     1500 * time.Millisecond,
+		Headers: []Header{
+			{Name: "Content-Type", Value: "application/json"},
+			{Name: "Set-Cookie", Value: "a=1; Path=/"},
+			{Name: "Set-Cookie", Value: "b=2; Path=/"},
+			{Name: "X-Api-Key", Value: "secret-key-value"},
+		},
+	})
+
+	if data.Body != raw {
+		t.Errorf("Body = %q, want the raw text %q", data.Body, raw)
+	}
+	if data.StatusCode != 200 || data.Status != "200 OK" || data.Proto != "HTTP/2.0" || data.URL != "https://example.com/final" || data.ElapsedMs != 1500 {
+		t.Errorf("metadata = %+v", data)
+	}
+	if data.SizeBytes != int64(len(raw)) || data.Truncated || data.IsBinary || data.BodyBase64 != "" {
+		t.Errorf("size/truncated/binary = %d %v %v %q", data.SizeBytes, data.Truncated, data.IsBinary, data.BodyBase64)
+	}
+	if len(data.Headers) != 4 || data.Headers[1].Value != "a=1; Path=/" || data.Headers[2].Value != "b=2; Path=/" {
+		t.Errorf("repeated headers must stay separate: %+v", data.Headers)
+	}
+	if data.Headers[3].Value != "secret-key-value" {
+		t.Errorf("header values are not masked for the GUI: %+v", data.Headers[3])
+	}
+}
+
+func TestBuildTruncatedBodyIsKeptAndFlagged(t *testing.T) {
+	body := bytes.Repeat([]byte("x"), MaxResponseSize)
+	data := Build(Parts{StatusCode: 200, ContentType: "application/json", Body: body, Truncated: true})
+	if !data.Truncated || data.SizeBytes != MaxResponseSize || data.Body != string(body) {
+		t.Errorf("truncated data: truncated=%v size=%d len(body)=%d", data.Truncated, data.SizeBytes, len(data.Body))
+	}
+	if strings.Contains(data.Body, "RESPONSE_TOO_LARGE") || strings.Contains(data.Body, "TRUNCATED") {
+		t.Error("the body must not contain synthetic truncation markers")
+	}
+}
+
+func TestBuildBinaryBodies(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	data := Build(Parts{StatusCode: 200, ContentType: "image/png", Body: png})
+	if !data.IsBinary || data.Body != "" || data.SizeBytes != int64(len(png)) {
+		t.Fatalf("binary data = %+v", data)
+	}
+	if got, err := base64.StdEncoding.DecodeString(data.BodyBase64); err != nil || !bytes.Equal(got, png) {
+		t.Errorf("BodyBase64 does not round-trip: %v", err)
+	}
+
+	for name, body := range map[string][]byte{
+		"invalid utf-8": {0xff, 0xfe, 'a'},
+		"NUL byte":      []byte("text\x00more"),
+	} {
+		if d := Build(Parts{Body: body}); !d.IsBinary {
+			t.Errorf("%s should be binary", name)
+		}
+	}
+	for name, body := range map[string][]byte{
+		"empty":   nil,
+		"unicode": []byte("日本語 émoji 😀"),
+		"json":    []byte(`{"a":"ü"}`),
+	} {
+		if d := Build(Parts{Body: body}); d.IsBinary || d.Body != string(body) {
+			t.Errorf("%s should be text: %+v", name, d)
+		}
+	}
+}
+
+func TestBuildTruncatedInsideACharacterIsStillText(t *testing.T) {
+	// "€" is e2 82 ac; cut after two bytes, as a size limit can.
+	body := append([]byte("abc"), 0xe2, 0x82)
+	if d := Build(Parts{Body: body, Truncated: true}); d.IsBinary {
+		t.Error("a body cut in the middle of a character is not binary")
+	}
+	if d := Build(Parts{Body: body, Truncated: false}); !d.IsBinary {
+		t.Error("the same bytes in a complete body are invalid UTF-8")
+	}
+	// A long run of invalid bytes stays binary even when truncated.
+	if d := Build(Parts{Body: []byte{0xff, 0xff, 0xff, 0xff, 0xff}, Truncated: true}); !d.IsBinary {
+		t.Error("invalid bytes are binary even when truncated")
+	}
+}
+
+func TestResponseDataJSONShape(t *testing.T) {
+	out, err := json.Marshal(Build(Parts{StatusCode: 204, Status: "204 No Content"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"statusCode":204`, `"status":"204 No Content"`, `"proto":`, `"url":`, `"headers":[]`, `"contentType":`, `"sizeBytes":0`, `"truncated":false`, `"body":""`, `"isBinary":false`, `"elapsedMs":0`} {
+		if !strings.Contains(string(out), key) {
+			t.Errorf("JSON %s lacks %s", out, key)
+		}
+	}
+	if strings.Contains(string(out), "bodyBase64") || strings.Contains(string(out), "warning") {
+		t.Errorf("empty optional fields should be omitted: %s", out)
 	}
 }

@@ -3,7 +3,10 @@
 // viewer and redirect handling (client).
 package sensitive
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // exact lists header names (lowercase) that are always sensitive.
 var exact = map[string]struct{}{
@@ -58,4 +61,23 @@ func ShouldStripOnRedirect(name string) bool {
 		}
 	}
 	return false
+}
+
+// Rules is the definition of sensitive header names in a form other
+// front ends (the GUI) can apply themselves, so they never keep a second
+// list: a name is sensitive when it equals one of Exact or ends with one of
+// Suffixes, compared case-insensitively.
+type Rules struct {
+	Exact    []string `json:"exact"`
+	Suffixes []string `json:"suffixes"`
+}
+
+// GetRules returns the rules IsSensitiveHeader applies (lowercase names).
+func GetRules() Rules {
+	exactNames := make([]string, 0, len(exact))
+	for name := range exact {
+		exactNames = append(exactNames, name)
+	}
+	sort.Strings(exactNames)
+	return Rules{Exact: exactNames, Suffixes: append([]string(nil), suffixes...)}
 }

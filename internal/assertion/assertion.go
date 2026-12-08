@@ -180,15 +180,20 @@ func (ev *evaluator) json() (any, error) {
 }
 
 // lookupHeader finds a response header by case-insensitive name. It is the
-// only place that knows how headers are stored in ResponseData.
+// only place that knows how headers are stored in ResponseData. A header sent
+// several times yields its values joined with ", " (the HTTP list form).
 func lookupHeader(data *response.ResponseData, name string) (string, bool) {
 	name = strings.TrimSpace(name)
-	for key, value := range data.Headers {
-		if strings.EqualFold(key, name) {
-			return value, true
+	var values []string
+	for _, h := range data.Headers {
+		if strings.EqualFold(h.Name, name) {
+			values = append(values, h.Value)
 		}
 	}
-	return "", false
+	if len(values) == 0 {
+		return "", false
+	}
+	return strings.Join(values, ", "), true
 }
 
 func (ev *evaluator) evaluate(rule Rule) Result {

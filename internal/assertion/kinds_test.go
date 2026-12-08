@@ -174,10 +174,12 @@ func TestJSONPathType(t *testing.T) {
 func TestHeaderRules(t *testing.T) {
 	data := &response.ResponseData{
 		StatusCode: 200,
-		Headers: map[string]string{
-			"Content-Type": "application/json; charset=utf-8",
-			"Set-Cookie":   "sessio***MASKED***",
-			"X-Empty":      "",
+		Headers: []response.Header{
+			{Name: "Content-Type", Value: "application/json; charset=utf-8"},
+			{Name: "Set-Cookie", Value: "sessio***MASKED***"},
+			{Name: "X-Empty", Value: ""},
+			{Name: "X-Multi", Value: "a"},
+			{Name: "x-multi", Value: "b"},
 		},
 	}
 	expect(t, data, Rule{Kind: KindHeaderExists, Target: "content-type"}, true)
@@ -190,6 +192,10 @@ func TestHeaderRules(t *testing.T) {
 	expect(t, data, Rule{Kind: KindHeaderContains, Target: "Content-Type", Expected: "json"}, true)
 	expect(t, data, Rule{Kind: KindHeaderContains, Target: "Content-Type", Expected: "xml"}, false)
 	expect(t, data, Rule{Kind: KindHeaderEquals, Target: "X-Missing", Expected: ""}, false)
+
+	// A header sent twice is one list value, in received order.
+	expect(t, data, Rule{Kind: KindHeaderEquals, Target: "X-Multi", Expected: "a, b"}, true)
+	expect(t, data, Rule{Kind: KindHeaderContains, Target: "x-multi", Expected: "b"}, true)
 
 	r := expect(t, data, Rule{Kind: KindHeaderEquals, Target: "set-cookie", Expected: "session=abc123"}, false)
 	if !strings.Contains(r.Message, "masked") {

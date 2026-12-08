@@ -38,7 +38,7 @@ func TestRequestExecutor_BasicExecution(t *testing.T) {
 	if result.StatusCode != 200 {
 		t.Errorf("StatusCode = %d, want 200", result.StatusCode)
 	}
-	if !strings.Contains(result.Body, `"ok": "yes"`) {
+	if !strings.Contains(result.Body, `"ok":"yes"`) {
 		t.Errorf("Body = %q, want ok:yes", result.Body)
 	}
 }

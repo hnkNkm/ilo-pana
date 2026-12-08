@@ -9,6 +9,7 @@ import (
 	"ilo-pana/internal/collection"
 	"ilo-pana/internal/curl"
 	"ilo-pana/internal/environment"
+	"ilo-pana/internal/sensitive"
 	"ilo-pana/internal/service"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -60,6 +61,12 @@ func (a *App) ExecuteRequest(params service.RequestParams) (*service.ExecuteResu
 // hard-codes them.
 func (a *App) AssertionKinds() []assertion.KindInfo {
 	return assertion.Kinds()
+}
+
+// SensitiveHeaderRules returns which header names carry secrets, so the UI can
+// mask them without keeping its own copy of the list.
+func (a *App) SensitiveHeaderRules() sensitive.Rules {
+	return sensitive.GetRules()
 }
 
 // CancelRequest aborts the in-flight request started with the given

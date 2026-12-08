@@ -734,3 +734,37 @@ func TestAssertionKinds(t *testing.T) {
 		}
 	}
 }
+
+func TestSensitiveHeaderRules(t *testing.T) {
+	rules := newTestApp(t).SensitiveHeaderRules()
+	out, _ := json.Marshal(rules)
+	for _, want := range []string{`"exact":[`, `"suffixes":[`, `"authorization"`, `"set-cookie"`, `"-token"`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("rules JSON %s lacks %s", out, want)
+		}
+	}
+}
+
+func TestExecuteRequest_GUIReceivesTheResponseAsReceived(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Api-Key", "secret-key-value")
+		w.Header().Add("Set-Cookie", "a=1")
+		w.Header().Add("Set-Cookie", "b=2")
+		fmt.Fprint(w, `{"z":1,"a":12345678901234567890}`)
+	}))
+	defer server.Close()
+	res, err := newTestApp(t).ExecuteRequest(service.RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Response.Body != `{"z":1,"a":12345678901234567890}` {
+		t.Errorf("body = %q", res.Response.Body)
+	}
+	out, _ := json.Marshal(res.Response)
+	for _, want := range []string{`"name":"X-Api-Key","value":"secret-key-value"`, `"name":"Set-Cookie","value":"a=1"`, `"name":"Set-Cookie","value":"b=2"`, `"sizeBytes":32`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("JSON %s lacks %s", out, want)
+		}
+	}
+}

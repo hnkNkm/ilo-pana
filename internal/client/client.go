@@ -242,23 +242,14 @@ func (c *Client) checkAssertions(w io.Writer, result *Result) error {
 }
 
 // assertionData presents a result to the assertion package: raw body and
-// unmasked header values (repeated headers joined with ", ").
+// unmasked headers. Assertions also see the bytes of a body that is not
+// valid UTF-8 (the GUI keeps those out of Body, see response.ResponseData).
 func assertionData(r *Result) *response.ResponseData {
-	headers := make(map[string]string, len(r.Headers))
-	for _, h := range r.Headers {
-		if existing, ok := headers[h.Name]; ok {
-			headers[h.Name] = existing + ", " + h.Value
-		} else {
-			headers[h.Name] = h.Value
-		}
+	data := r.ResponseData()
+	if data.IsBinary {
+		data.Body = string(r.Body)
 	}
-	return &response.ResponseData{
-		StatusCode: r.StatusCode,
-		Status:     r.Status,
-		Headers:    headers,
-		Body:       string(r.Body),
-		ElapsedMs:  r.Elapsed.Milliseconds(),
-	}
+	return data
 }
 
 // ExecuteForGUI performs the HTTP request and returns structured response data for GUI
@@ -267,7 +258,8 @@ func (c *Client) ExecuteForGUI() (*response.ResponseData, error) {
 }
 
 // ExecuteForGUIContext runs the request through Do (with the GUI's response
-// size limit) and converts the Result to response.ResponseData. Cancelling
+// size limit) and converts the Result to response.ResponseData (unmasked,
+// exactly as received). Cancelling
 // ctx aborts the request, including a response body that is still being read.
 func (c *Client) ExecuteForGUIContext(ctx context.Context) (*response.ResponseData, error) {
 	result, err := c.do(ctx, response.MaxResponseSize)
@@ -275,8 +267,7 @@ func (c *Client) ExecuteForGUIContext(ctx context.Context) (*response.ResponseDa
 		return nil, err
 	}
 
-	data := response.New(c.config.Verbose).BuildData(
-		result.StatusCode, result.Status, result.HeaderMap(), result.Body, result.Truncated, result.Elapsed)
+	data := result.ResponseData()
 	if result.SessionSaveErr != nil {
 		data.Warning = fmt.Sprintf("failed to save session: %v", result.SessionSaveErr)
 	}

@@ -264,8 +264,10 @@ func TestClientExecuteForGUI(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Authorization", "Bearer secret-token")
+		w.Header().Add("Set-Cookie", "a=1; Path=/")
+		w.Header().Add("Set-Cookie", "b=2; Path=/")
 		w.WriteHeader(http.StatusCreated)
-		reply(w, `{"id":1}`)
+		reply(w, `{"b":2, "id":12345678901234567890, "html":"<b>&"}`)
 	}))
 	defer server.Close()
 
@@ -288,11 +290,32 @@ func TestClientExecuteForGUI(t *testing.T) {
 	if data.StatusCode != http.StatusCreated {
 		t.Errorf("StatusCode = %d, want %d", data.StatusCode, http.StatusCreated)
 	}
-	if data.Body != "{\n  \"id\": 1\n}" {
-		t.Errorf("Body = %q, want pretty-printed JSON", data.Body)
+	// The GUI gets the response exactly as received: no re-formatting, no
+	// masking, repeated headers kept apart.
+	if want := `{"b":2, "id":12345678901234567890, "html":"<b>&"}`; data.Body != want {
+		t.Errorf("Body = %q, want the raw text %q", data.Body, want)
 	}
-	if got := data.Headers["Authorization"]; !strings.Contains(got, "MASKED") {
-		t.Errorf("Authorization header should be masked, got %q", got)
+	var auth string
+	var cookies []string
+	for _, h := range data.Headers {
+		switch h.Name {
+		case "Authorization":
+			auth = h.Value
+		case "Set-Cookie":
+			cookies = append(cookies, h.Value)
+		}
+	}
+	if auth != "Bearer secret-token" {
+		t.Errorf("Authorization = %q, want the unmasked value", auth)
+	}
+	if len(cookies) != 2 || cookies[0] != "a=1; Path=/" || cookies[1] != "b=2; Path=/" {
+		t.Errorf("Set-Cookie headers = %q, want two separate values", cookies)
+	}
+	if data.Status != "201 Created" || data.Proto != "HTTP/1.1" || data.URL != server.URL || data.ContentType != "application/json" {
+		t.Errorf("status/proto/url/contentType = %q %q %q %q", data.Status, data.Proto, data.URL, data.ContentType)
+	}
+	if data.SizeBytes != int64(len(data.Body)) || data.Truncated || data.IsBinary {
+		t.Errorf("size/truncated/binary = %d %v %v", data.SizeBytes, data.Truncated, data.IsBinary)
 	}
 	if data.ElapsedMs < 0 {
 		t.Errorf("ElapsedMs = %d, want >= 0", data.ElapsedMs)

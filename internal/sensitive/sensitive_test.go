@@ -1,6 +1,9 @@
 package sensitive
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestIsSensitiveHeader(t *testing.T) {
 	sensitive := []string{
@@ -36,5 +39,31 @@ func TestShouldStripOnRedirect(t *testing.T) {
 		if ShouldStripOnRedirect(name) {
 			t.Errorf("ShouldStripOnRedirect(%q) = true, want false", name)
 		}
+	}
+}
+
+func TestGetRulesMatchesIsSensitiveHeader(t *testing.T) {
+	rules := GetRules()
+	apply := func(name string) bool {
+		lower := strings.ToLower(name)
+		for _, e := range rules.Exact {
+			if lower == e {
+				return true
+			}
+		}
+		for _, suffix := range rules.Suffixes {
+			if strings.HasSuffix(lower, suffix) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, name := range []string{"Authorization", "COOKIE", "Set-Cookie", "X-Api-Key", "X-Refresh-Token", "X-Service-Api-Key", "X-My-Secret", "Content-Type", "Accept", "X-Request-Id", "Keyboard"} {
+		if apply(name) != IsSensitiveHeader(name) {
+			t.Errorf("rules disagree with IsSensitiveHeader for %q", name)
+		}
+	}
+	if len(rules.Exact) == 0 || len(rules.Suffixes) == 0 {
+		t.Errorf("rules are empty: %+v", rules)
 	}
 }
