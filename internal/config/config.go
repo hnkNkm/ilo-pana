@@ -15,7 +15,9 @@ import (
 	"unicode/utf8"
 
 	"ilo-pana/internal/assertion"
+	"ilo-pana/internal/capture"
 	"ilo-pana/internal/env"
+	"ilo-pana/internal/session"
 	"ilo-pana/internal/variables"
 )
 
@@ -87,6 +89,7 @@ type Config struct {
 	FailStatus     bool
 	Transport      TransportOptions
 	Assertions     []assertion.Rule // --assert checks evaluated against the response
+	Captures       []capture.Rule   // --capture values taken from the response
 	AssertList     bool             // --assert-list: print the kinds and exit
 	Timing         bool             // print a timing breakdown
 	Silent         bool             // suppress diagnostics on stderr (-s)
@@ -160,6 +163,8 @@ type cliFlags struct {
 	timing         *bool
 	silent         *bool
 	asserts        assertList
+	captures       captureList
+	sessionDir     *string
 	assertListFlag *bool
 	insecure       *bool
 	caCert         *string
@@ -267,6 +272,14 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 		}
 		rules = append(rules, rule)
 	}
+	captureRules := make([]capture.Rule, 0, len(flags.captures))
+	for _, spec := range flags.captures {
+		rule, err := capture.ParseSpec(spec)
+		if err != nil {
+			return nil, usageError(stderr, flags.fs, "%s", err)
+		}
+		captureRules = append(captureRules, rule)
+	}
 	transport, err := flags.transportOptions()
 	if err != nil {
 		return nil, usageError(stderr, flags.fs, "%s", err)
@@ -313,8 +326,19 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 		return nil, fmt.Errorf("failed to parse variables: %w", err)
 	}
 
-	// Combine variables (CLI overrides env file)
+	// Combine variables: -var beats session variables, which beat the env
+	// file; the expander falls back to the system environment last. A
+	// session that is reset (--session-new) contributes nothing. Problems
+	// with the session itself (corrupt file, bad name) are reported by the
+	// client when it opens the session, so they are not repeated here.
 	allVars := envLoader.GetVariables()
+	if *flags.sessionName != "" && !*flags.sessionNew {
+		if sessionVars, err := session.LoadVariables(*flags.sessionDir, *flags.sessionName); err == nil {
+			for k, v := range sessionVars {
+				allVars[k] = v
+			}
+		}
+	}
 	for k, v := range cliVars {
 		allVars[k] = v
 	}
@@ -380,9 +404,11 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 		Timeout:        *flags.timeout,
 		Transport:      transport,
 		Assertions:     rules,
+		Captures:       captureRules,
 		Verbose:        *flags.verbose,
 		Variables:      allVars,
 		SessionName:    *flags.sessionName,
+		SessionDir:     *flags.sessionDir,
 		SessionNew:     *flags.sessionNew,
 		SessionHeaders: *flags.sessionHeaders,
 		FailStatus:     *flags.failStatus,
@@ -404,6 +430,19 @@ func (a *assertList) Set(value string) error {
 		return errors.New("assertion cannot be empty")
 	}
 	*a = append(*a, value)
+	return nil
+}
+
+// captureList implements flag.Value to accumulate --capture specs.
+type captureList []string
+
+func (c *captureList) String() string { return strings.Join(*c, ", ") }
+
+func (c *captureList) Set(value string) error {
+	if value == "" {
+		return errors.New("capture cannot be empty")
+	}
+	*c = append(*c, value)
 	return nil
 }
 
@@ -559,6 +598,8 @@ func newFlags(output io.Writer) *cliFlags {
 	fs.Var(f.connectTimeout, "connect-timeout", "Limit for establishing the connection, e.g. 5s (a bare number is seconds)")
 	f.http1 = fs.Bool("http1.1", false, "Use HTTP/1.1 only, never HTTP/2")
 	fs.Var(&f.asserts, "assert", "Check the response, e.g. status_equals:200, json_path_equals:data.id=42, header_exists:Content-Type, response_time_below:500; repeatable; exit code 5 when one fails (see --assert-list)")
+	fs.Var(&f.captures, "capture", "Capture a value from the response as variable NAME=SOURCE:EXPR (json:PATH, header:NAME, status, regex:PATTERN), e.g. TOKEN=json:access_token; repeatable. With --session the values are stored in the session and usable as {{NAME}} in later requests")
+	f.sessionDir = fs.String("session-dir", "", "Directory for session files (default: ~/.ilo-pana/sessions; the session subcommands always use the default)")
 	f.assertListFlag = fs.Bool("assert-list", false, "List the --assert kinds with their syntax and exit")
 	fs.BoolVar(f.silent, "s", false, "Silent: no request/response details, warnings or timing on stderr (errors are still shown)")
 	fs.BoolVar(f.silent, "silent", false, "Same as -s")
@@ -587,6 +628,13 @@ func printUsage(output io.Writer, fs *flag.FlagSet) {
 	fmt.Fprintf(&b, "  EXPECTED after; write \\= for a literal '=' in TARGET. Other kinds take the whole\n")
 	fmt.Fprintf(&b, "  text as TARGET. Results go to stderr (also with -s); a failed check exits with 5.\n")
 	fmt.Fprintf(&b, "  Run --assert-list for all kinds.\n")
+	fmt.Fprintf(&b, "\nVariables and request chaining:\n")
+	fmt.Fprintf(&b, "  {{NAME}} in the URL, headers and body is replaced by, in order of precedence:\n")
+	fmt.Fprintf(&b, "  -var, session variables, --env-file (or ./.env), the system environment.\n")
+	fmt.Fprintf(&b, "  --capture NAME=SOURCE:EXPR takes a value from the response (SOURCE is json,\n")
+	fmt.Fprintf(&b, "  header, status or regex); with --session it is stored in the session, so later\n")
+	fmt.Fprintf(&b, "  requests with the same --session can use {{NAME}}. Secret-looking names\n")
+	fmt.Fprintf(&b, "  (token, secret, password, key, credential) are masked on stderr unless -v.\n")
 	fmt.Fprintf(&b, "\nOutput:\n")
 	fmt.Fprintf(&b, "  stdout carries only the response body (pretty-printed JSON only on a terminal,\n")
 	fmt.Fprintf(&b, "  or with -i the status line and headers first). The request, response status and\n")
@@ -629,6 +677,9 @@ func printUsage(output io.Writer, fs *flag.FlagSet) {
 	fmt.Fprintf(&b, "  # Check the response in CI (exit code 5 when a check fails)\n")
 	fmt.Fprintf(&b, "  ilo-pana -s --assert status_equals:200 --assert 'json_path_equals:data.id=42' \\\n")
 	fmt.Fprintf(&b, "    --assert response_time_below:500 https://api.example.com/items/42\n\n")
+	fmt.Fprintf(&b, "  # Chain requests: log in, then use the captured token\n")
+	fmt.Fprintf(&b, "  ilo-pana --session ci --capture TOKEN=json:access_token -d '{\"user\":\"a\"}' https://api.example.com/login\n")
+	fmt.Fprintf(&b, "  ilo-pana --session ci -H 'Authorization: Bearer {{TOKEN}}' https://api.example.com/me\n\n")
 	fmt.Fprintf(&b, "  # Pipe the body into jq, keep the diagnostics out of the way\n")
 	fmt.Fprintf(&b, "  ilo-pana -s https://api.example.com/users | jq '.[0].name'\n\n")
 	fmt.Fprintf(&b, "  # Save the body to a file, with response headers on stdout\n")

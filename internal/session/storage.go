@@ -3,6 +3,7 @@ package session
 import (
 	"os"
 	"path/filepath"
+	"time"
 
 	"ilo-pana/internal/jsonstore"
 )
@@ -78,4 +79,40 @@ func (fs *FileStorage) List() ([]string, error) {
 // IsNotExist returns true if the error indicates a session doesn't exist.
 func IsNotExist(err error) bool {
 	return jsonstore.IsNotFound(err)
+}
+
+// LoadVariables returns the variables stored in the named session. A missing
+// session has none.
+func LoadVariables(dir, name string) (map[string]string, error) {
+	sess, err := NewFileStorage(dir).Load(name)
+	if err != nil {
+		if IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return sess.Variables, nil
+}
+
+// SetVariables stores variables in the named session (creating it when it
+// does not exist yet), overwriting variables of the same name and keeping
+// the rest of the session (cookies, headers, other variables) untouched.
+func SetVariables(dir, name string, vars map[string]string) error {
+	if len(vars) == 0 {
+		return nil
+	}
+	return NewFileStorage(dir).Update(name, func(cur *Session) (*Session, error) {
+		now := time.Now()
+		if cur == nil {
+			cur = &Session{Version: FormatVersion, Name: name, Created: now}
+		}
+		if cur.Variables == nil {
+			cur.Variables = make(map[string]string, len(vars))
+		}
+		for k, v := range vars {
+			cur.Variables[k] = v
+		}
+		cur.Updated = now
+		return cur, nil
+	})
 }

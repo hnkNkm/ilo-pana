@@ -3,10 +3,13 @@ package config
 import (
 	"encoding/base64"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"ilo-pana/internal/session"
 )
 
 // parseBody parses args (with an empty --env-file) and optional stdin.
@@ -251,5 +254,69 @@ func TestBody_NoBodyFlagsKeepGET(t *testing.T) {
 	cfg := mustParseBody(t, "")
 	if cfg.Method != "GET" || cfg.Data != "" || cfg.BodyFormat != "" || len(cfg.FormFields) != 0 {
 		t.Errorf("cfg = %+v", cfg)
+	}
+}
+
+func TestCapture_FlagParsing(t *testing.T) {
+	cfg := mustParseBody(t, "", "--capture", "TOKEN=json:access_token", "--capture", "ETAG=header:ETag", "--capture", `ID=regex:id=(\d+)`, "--capture", "CODE=status", "--session-dir", "/tmp/x")
+	if len(cfg.Captures) != 4 || cfg.Captures[0].Variable != "TOKEN" || cfg.Captures[2].Expression != `id=(\d+)` || cfg.SessionDir != "/tmp/x" {
+		t.Errorf("Captures = %+v, SessionDir = %q", cfg.Captures, cfg.SessionDir)
+	}
+	for _, bad := range []string{"TOKEN", "TOKEN=nope:x", "1X=json:a", "H=header:", "=json:a"} {
+		_, stderr, err := parseBody(t, "", "--capture", bad)
+		if !errors.Is(err, ErrUsage) || !strings.Contains(stderr, "invalid capture") {
+			t.Errorf("--capture %q: err = %v, stderr %q; want a usage error", bad, err, stderr)
+		}
+	}
+}
+
+func TestVariables_PrecedenceCLIThenSessionThenEnvFileThenSystem(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sessions")
+	if err := session.SetVariables(dir, "chain", map[string]string{"A": "session", "B": "session", "C": "session"}); err != nil {
+		t.Fatal(err)
+	}
+	envFile := writeTemp(t, "vars.env", "B=envfile\nC=envfile\nD=envfile\nE=envfile\n")
+	t.Setenv("E", "system")
+	t.Setenv("F", "system")
+
+	var stderr strings.Builder
+	cfg, err := ParseWith([]string{
+		"-env-file", envFile, "--session", "chain", "--session-dir", dir,
+		"-var", "A=cli",
+		"https://x.test/{{A}}/{{B}}/{{C}}/{{D}}/{{E}}/{{F}}",
+	}, &stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A: -var; B, C: session over env file; D: env file; E: env file over system; F: system only.
+	if want := "https://x.test/cli/session/session/envfile/envfile/system"; cfg.URL != want {
+		t.Errorf("URL = %q, want %q", cfg.URL, want)
+	}
+}
+
+func TestVariables_SessionVariablesAreSkippedForAResetOrUnknownSession(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sessions")
+	if err := session.SetVariables(dir, "chain", map[string]string{"TOKEN": "old"}); err != nil {
+		t.Fatal(err)
+	}
+	envFile := writeTemp(t, "empty.env", "")
+	parse := func(args ...string) string {
+		cfg, err := ParseWith(append([]string{"-env-file", envFile, "--session-dir", dir, "https://x.test/{{TOKEN}}"}, args...), io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.URL
+	}
+	if got := parse("--session", "chain"); got != "https://x.test/old" {
+		t.Errorf("existing session: %q", got)
+	}
+	if got := parse("--session", "chain", "--session-new"); got != "https://x.test/{{TOKEN}}" {
+		t.Errorf("--session-new must not use the old variables: %q", got)
+	}
+	if got := parse("--session", "other"); got != "https://x.test/{{TOKEN}}" {
+		t.Errorf("missing session: %q", got)
+	}
+	if got := parse(); got != "https://x.test/{{TOKEN}}" {
+		t.Errorf("no session: %q", got)
 	}
 }

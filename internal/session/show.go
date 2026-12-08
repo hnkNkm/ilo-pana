@@ -123,6 +123,16 @@ func maskValue(value string) string {
 	return value[:4] + "****"
 }
 
+// DisplayVariable renders a variable value for output: unchanged when
+// verbose or when the name does not look secret (token, secret, password,
+// key, credential), masked otherwise.
+func DisplayVariable(name, value string, verbose bool) string {
+	if verbose || !isSensitiveVariable(name) {
+		return value
+	}
+	return maskValue(value)
+}
+
 // isSensitiveVariable checks if a variable contains sensitive data
 func isSensitiveVariable(key string) bool {
 	lower := strings.ToLower(key)

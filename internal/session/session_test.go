@@ -583,3 +583,62 @@ func TestShowSessionIsSortedAndShowsExpiryAndFlags(t *testing.T) {
 func reply(w http.ResponseWriter, body string) {
 	_, _ = io.WriteString(w, body)
 }
+
+func TestSetVariablesCreatesAndMergesWithoutTouchingTheRest(t *testing.T) {
+	dir := sessionsDir(t)
+
+	if vars, err := LoadVariables(dir, "chain"); err != nil || vars != nil {
+		t.Fatalf("LoadVariables on a missing session = %v, %v; want nil, nil", vars, err)
+	}
+	if err := SetVariables(dir, "chain", map[string]string{"TOKEN": "t1", "ID": "7"}); err != nil {
+		t.Fatalf("SetVariables() error = %v", err)
+	}
+	s := loadSession(t, dir, "chain")
+	if s.Name != "chain" || s.Version != FormatVersion || s.Variables["TOKEN"] != "t1" || s.Variables["ID"] != "7" {
+		t.Errorf("created session = %+v", s)
+	}
+
+	// Cookies and headers saved by a Manager survive; variables are
+	// overwritten per name and the other ones are kept.
+	m := newManager(t, dir, "chain", false)
+	m.GetCookieJar().SetCookies(mustURL(t, "http://example.com/"), []*http.Cookie{{Name: "sid", Value: "c"}})
+	m.SetHeader("X-Env", "dev")
+	mustSave(t, m)
+	if err := SetVariables(dir, "chain", map[string]string{"TOKEN": "t2"}); err != nil {
+		t.Fatal(err)
+	}
+	s = loadSession(t, dir, "chain")
+	if s.Variables["TOKEN"] != "t2" || s.Variables["ID"] != "7" || cookieMap(s)["sid"] == nil || s.Headers["X-Env"] != "dev" {
+		t.Errorf("session after merge = %+v", s)
+	}
+
+	// A Manager save after the variables were stored must keep them.
+	m2 := newManager(t, dir, "chain", false)
+	m2.SetHeader("X-More", "1")
+	mustSave(t, m2)
+	if got, _ := LoadVariables(dir, "chain"); got["TOKEN"] != "t2" || got["ID"] != "7" {
+		t.Errorf("Manager.Save dropped the variables: %v", got)
+	}
+
+	if err := SetVariables(dir, "a/b", map[string]string{"X": "1"}); err == nil {
+		t.Error("invalid session names must be rejected")
+	}
+	if err := SetVariables(dir, "chain", nil); err != nil {
+		t.Errorf("no variables is a no-op: %v", err)
+	}
+}
+
+func TestDisplayVariableMasksSecretNames(t *testing.T) {
+	if got := DisplayVariable("TOKEN", "abcdefghijkl", false); got != "abcd****" {
+		t.Errorf("secret name = %q", got)
+	}
+	if got := DisplayVariable("api_key", "short", false); got != "****" {
+		t.Errorf("short secret = %q", got)
+	}
+	if got := DisplayVariable("TOKEN", "abcdefghijkl", true); got != "abcdefghijkl" {
+		t.Errorf("verbose = %q", got)
+	}
+	if got := DisplayVariable("ID", "42", false); got != "42" {
+		t.Errorf("plain name = %q", got)
+	}
+}
