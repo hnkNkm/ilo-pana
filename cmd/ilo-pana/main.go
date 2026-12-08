@@ -1,4 +1,4 @@
-// Package main is the entry point for the api-tester CLI tool.
+// Package main is the entry point for the ilo-pana CLI tool.
 // It provides a simple HTTP client for testing APIs with support for various
 // HTTP methods, headers, request bodies, and response formatting.
 package main
@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"ilo-pana/cmd/ilo-pana/commands"
@@ -13,52 +14,63 @@ import (
 	"ilo-pana/internal/config"
 )
 
+// Build metadata, set by GoReleaser via -X main.version/commit/date.
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
 func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run executes the CLI and returns the process exit code: 0 on success,
+// 1 on runtime errors, 2 on invalid command-line arguments.
+func run(args []string, stdout, stderr io.Writer) int {
 	// Check if this is a subcommand
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
+	if len(args) > 0 {
+		switch args[0] {
 		case "session":
-			commands.SessionCommand(os.Args[2:])
-			return
-		case "help", "--help", "-h":
-			printHelp()
-			return
+			commands.SessionCommand(args[1:])
+			return 0
+		case "help":
+			config.Usage(stdout)
+			return 0
 		}
 	}
 
 	// Parse command-line flags and configuration
-	cfg, err := config.ParseWith(os.Args[1:], os.Stderr)
+	cfg, err := config.ParseWith(args, stderr)
 	if err != nil {
-		// Flag errors were already reported by the flag package together
-		// with the usage text; only add our own message for other errors.
-		if errors.Is(err, config.ErrUsage) {
-			os.Exit(2)
+		switch {
+		case errors.Is(err, config.ErrHelp):
+			config.Usage(stdout)
+			return 0
+		case errors.Is(err, config.ErrUsage):
+			// The message and usage text were already printed.
+			return 2
 		}
-		fmt.Fprintf(os.Stderr, "Error: %v\n\n", err)
-		config.Usage(os.Stderr)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "Error: %v\n\n", err)
+		config.Usage(stderr)
+		return 1
+	}
+
+	if cfg.ShowVersion {
+		fmt.Fprintf(stdout, "ilo-pana %s (commit %s, built %s)\n", version, commit, date)
+		return 0
 	}
 
 	// Create and execute the HTTP client
 	httpClient, err := client.New(cfg)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
 	}
 
 	if err := httpClient.Execute(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "Error: %v\n", err)
+		return 1
 	}
-}
-
-func printHelp() {
-	fmt.Println("ilo-pana - A simple and powerful HTTP API testing tool")
-	fmt.Println()
-	fmt.Println("Usage:")
-	fmt.Println("  ilo-pana [OPTIONS] URL        Make an HTTP request")
-	fmt.Println("  ilo-pana session <command>    Manage sessions")
-	fmt.Println()
-	fmt.Println("Run 'ilo-pana --help' for HTTP options")
-	fmt.Println("Run 'ilo-pana session --help' for session commands")
+	return 0
 }

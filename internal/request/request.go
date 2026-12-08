@@ -12,23 +12,20 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"ilo-pana/internal/config"
 )
 
-// ValidateMethods defines all valid HTTP methods
-var ValidMethods = map[string]bool{
-	"GET":     true,
-	"POST":    true,
-	"PUT":     true,
-	"DELETE":  true,
-	"PATCH":   true,
-	"HEAD":    true,
-	"OPTIONS": true,
-	"TRACE":   true,
-	"CONNECT": true,
-}
+// ValidMethods defines all valid HTTP methods (see config.Methods).
+var ValidMethods = func() map[string]bool {
+	m := make(map[string]bool, len(config.Methods))
+	for _, method := range config.Methods {
+		m[method] = true
+	}
+	return m
+}()
 
 // Build creates an HTTP request from the configuration
 func Build(cfg *config.Config) (*http.Request, error) {
@@ -65,8 +62,20 @@ func Build(cfg *config.Config) (*http.Request, error) {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	// Set headers
-	for key, value := range cfg.Headers {
+	// Set headers in sorted key order so that names differing only in case
+	// resolve deterministically (the later key in sorted order wins). Go
+	// sends the Host header from req.Host, not from the header map.
+	keys := make([]string, 0, len(cfg.Headers))
+	for key := range cfg.Headers {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		value := cfg.Headers[key]
+		if http.CanonicalHeaderKey(key) == "Host" {
+			req.Host = value
+			continue
+		}
 		req.Header.Set(key, value)
 	}
 

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"io"
 	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -399,5 +401,72 @@ func BenchmarkIsJSON(b *testing.B) {
 		for _, s := range testStrings {
 			_ = IsJSON(s)
 		}
+	}
+}
+
+func TestBuild_HostHeaderSetsRequestHost(t *testing.T) {
+	req, err := Build(&config.Config{
+		Method:  "GET",
+		URL:     "http://127.0.0.1:8080/x",
+		Headers: map[string]string{"host": "example.org", "X-Other": "1"},
+	})
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	if req.Host != "example.org" {
+		t.Errorf("req.Host = %q, want example.org", req.Host)
+	}
+	if _, ok := req.Header["Host"]; ok {
+		t.Errorf("Host must not be in the header map: %v", req.Header)
+	}
+	if req.Header.Get("X-Other") != "1" {
+		t.Errorf("other headers lost: %v", req.Header)
+	}
+}
+
+func TestBuild_HostHeaderReachesTheServer(t *testing.T) {
+	var gotHost string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { gotHost = r.Host }))
+	defer srv.Close()
+
+	req, err := Build(&config.Config{Method: "GET", URL: srv.URL, Headers: map[string]string{"Host": "example.org"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if gotHost != "example.org" {
+		t.Errorf("server saw Host %q, want example.org", gotHost)
+	}
+}
+
+func TestBuild_CaseDifferingHeaderNamesAreDeterministic(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		req, err := Build(&config.Config{
+			Method:  "GET",
+			URL:     "http://example.com",
+			Headers: map[string]string{"x-token": "lower", "X-Token": "upper"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// "X-Token" sorts before "x-token", so the later (lowercase) key wins.
+		if got := req.Header.Get("X-Token"); got != "lower" {
+			t.Fatalf("iteration %d: X-Token = %q, want stable \"lower\"", i, got)
+		}
+	}
+}
+
+func TestValidMethods_MatchConfigMethods(t *testing.T) {
+	for _, m := range config.Methods {
+		if err := ValidateMethod(m); err != nil {
+			t.Errorf("ValidateMethod(%q) = %v", m, err)
+		}
+	}
+	if err := ValidateMethod("BREW"); err == nil {
+		t.Error("ValidateMethod(BREW) should fail")
 	}
 }

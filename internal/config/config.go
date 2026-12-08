@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -43,6 +44,10 @@ func (f BodyFormat) Valid() bool {
 	return false
 }
 
+// Methods lists the HTTP methods accepted by -X, in the order shown in help.
+// It is the single source for request.ValidMethods.
+var Methods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT"}
+
 // Config holds all configuration for an HTTP request
 type Config struct {
 	Method         string
@@ -60,6 +65,7 @@ type Config struct {
 	SessionNew     bool
 	SessionHeaders bool
 	FailStatus     bool
+	ShowVersion    bool // --version was given; no request is made
 }
 
 // headerList implements flag.Value to accumulate multiple -H flag values
@@ -96,10 +102,15 @@ func (v *varList) Set(value string) error {
 	return nil
 }
 
-// ErrUsage marks errors caused by invalid command-line arguments. The flag
-// package has already printed the error and usage text to the stderr writer
-// passed to ParseWith, so callers typically exit without further output.
+// ErrUsage marks errors caused by invalid command-line arguments. The error
+// and the usage text have already been written to the stderr writer passed
+// to ParseWith, so callers typically exit with status 2 without further
+// output.
 var ErrUsage = errors.New("invalid command-line arguments")
+
+// ErrHelp is returned by ParseWith when -h/-help/--help was given. Nothing
+// has been printed; callers print Usage to stdout and exit 0.
+var ErrHelp = flag.ErrHelp
 
 // cliFlags groups the flag values of a single ParseWith call. A fresh set is
 // built per call so the parser is re-entrant and safe for parallel use.
@@ -116,33 +127,92 @@ type cliFlags struct {
 	sessionNew     *bool
 	sessionHeaders *bool
 	failStatus     *bool
+	version        *bool
+}
+
+// parse parses args, continuing after each positional argument so flags may
+// follow the URL (curl style: `ilo-pana https://x -X POST`). It returns the
+// positional arguments. Everything after a literal "--" is positional.
+func (f *cliFlags) parse(args []string) ([]string, error) {
+	var positionals []string
+	for {
+		if err := f.fs.Parse(args); err != nil {
+			return nil, err
+		}
+		rest := f.fs.Args()
+		if len(rest) == 0 {
+			return positionals, nil
+		}
+		if f.endedByDoubleDash(args, len(args)-len(rest)) {
+			return append(positionals, rest...), nil
+		}
+		positionals = append(positionals, rest[0])
+		args = rest[1:]
+	}
+}
+
+// endedByDoubleDash reports whether the flag package stopped after consuming
+// a "--" terminator (as opposed to "--" being the value of a flag such as
+// `-d --`). consumed is the number of leading args the parser used.
+func (f *cliFlags) endedByDoubleDash(args []string, consumed int) bool {
+	for i := 0; i < consumed; i++ {
+		arg := args[i]
+		if arg == "--" {
+			return true
+		}
+		name := strings.TrimLeft(arg, "-")
+		if strings.Contains(name, "=") {
+			continue
+		}
+		if fl := f.fs.Lookup(name); fl != nil {
+			if b, ok := fl.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
+				i++ // the next arg is this flag's value
+			}
+		}
+	}
+	return false
 }
 
 // ParseWith parses command-line flags from args and returns a Config.
-// Diagnostics (usage, warnings, flag errors) are written to stderr.
+// Flags may appear before and after the URL. Diagnostics (flag errors, usage,
+// warnings) are written to stderr.
 // The function is re-entrant: it can be called multiple times from the same
 // process without interfering with the global flag.CommandLine.
 func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 	flags := newFlags(stderr)
-	if err := flags.fs.Parse(args); err != nil {
+	positionals, err := flags.parse(args)
+	if err != nil {
+		if errors.Is(err, ErrHelp) {
+			return nil, ErrHelp
+		}
+		// The flag package already printed the error itself.
+		printUsage(stderr, flags.fs)
 		return nil, fmt.Errorf("%w: %s", ErrUsage, err)
 	}
 
-	rest := flags.fs.Args()
-	if len(rest) < 1 {
-		return nil, errors.New("URL is required")
+	if *flags.version {
+		return &Config{ShowVersion: true}, nil
 	}
 
-	targetURL := rest[0]
+	if len(positionals) < 1 {
+		return nil, errors.New("URL is required")
+	}
+	if len(positionals) > 1 {
+		return nil, usageError(stderr, flags.fs, "unexpected extra arguments after the URL: %s (flags must start with '-'; quote values that contain spaces)", strings.Join(positionals[1:], " "))
+	}
+	if *flags.timeout < 0 {
+		return nil, usageError(stderr, flags.fs, "invalid -timeout %s: must not be negative", *flags.timeout)
+	}
+
+	targetURL := positionals[0]
 
 	// Load environment variables
 	envLoader := env.NewLoader()
 
-	// Load from env file (either specified or default .env)
+	// An explicit --env-file must exist; the implicit ./.env is optional.
+	// A broken .env is a warning, not a hard error, for the same reason.
 	envFilePath := *flags.envFile
 	if envFilePath == "" {
-		// Try to load default .env if it exists; a broken .env is a warning,
-		// not a hard error, since the file is optional.
 		if err := envLoader.LoadDefault(); err != nil {
 			fmt.Fprintf(stderr, "Warning: failed to load .env: %v\n", err)
 		}
@@ -184,10 +254,21 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 		fmt.Fprintf(stderr, "Warning: undefined variable: %s\n", name)
 	}
 
-	upperMethod := strings.ToUpper(*flags.method)
+	// Like curl, -d implies POST unless -X says otherwise, and the body gets
+	// a Content-Type unless one was given.
+	method := strings.ToUpper(*flags.method)
+	if method == "" {
+		method = "GET"
+		if expandedData != "" {
+			method = "POST"
+		}
+	}
+	if expandedData != "" && !hasHeader(expandedHeaders, "Content-Type") {
+		expandedHeaders["Content-Type"] = defaultContentType(expandedData)
+	}
 
 	return &Config{
-		Method:         upperMethod,
+		Method:         method,
 		URL:            expandedURL,
 		Headers:        expandedHeaders,
 		Data:           expandedData,
@@ -202,60 +283,100 @@ func ParseWith(args []string, stderr io.Writer) (*Config, error) {
 	}, nil
 }
 
-// Usage writes the CLI usage message to w.
+// defaultContentType picks the Content-Type for a -d body without one:
+// JSON when the body is valid JSON, form-urlencoded otherwise (like curl).
+func defaultContentType(body string) string {
+	if json.Valid([]byte(body)) {
+		return "application/json"
+	}
+	return "application/x-www-form-urlencoded"
+}
+
+// hasHeader reports whether headers contains name (case-insensitive).
+func hasHeader(headers map[string]string, name string) bool {
+	for k := range headers {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// usageError prints a message plus the usage text to w and returns an
+// ErrUsage-wrapped error.
+func usageError(w io.Writer, fs *flag.FlagSet, format string, args ...any) error {
+	msg := fmt.Sprintf(format, args...)
+	fmt.Fprintf(w, "Error: %s\n\n", msg)
+	printUsage(w, fs)
+	return fmt.Errorf("%w: %s", ErrUsage, msg)
+}
+
+// Usage writes the full CLI usage message to w.
 func Usage(w io.Writer) {
-	newFlags(w).fs.Usage()
+	printUsage(w, newFlags(w).fs)
 }
 
 // newFlags builds a FlagSet with all CLI flags registered. It uses a local
 // FlagSet so the parser has no dependency on the process-global
-// flag.CommandLine and can run repeatedly in one process.
+// flag.CommandLine and can run repeatedly in one process. The FlagSet's own
+// Usage is a no-op: ParseWith and Usage print the usage text themselves so
+// that -h can go to stdout and errors to stderr.
 func newFlags(output io.Writer) *cliFlags {
 	fs := flag.NewFlagSet("ilo-pana", flag.ContinueOnError)
 	fs.SetOutput(output)
+	fs.Usage = func() {}
 	f := &cliFlags{
 		fs:             fs,
-		method:         fs.String("X", "GET", "HTTP method (GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS)"),
-		data:           fs.String("d", "", "Request body data"),
-		timeout:        fs.Duration("timeout", 30*time.Second, "Request timeout"),
+		method:         fs.String("X", "", "HTTP method: "+strings.Join(Methods, ", ")+" (default GET, or POST when -d is given)"),
+		data:           fs.String("d", "", "Request body data. Sets Content-Type to application/json when the body is valid JSON, else application/x-www-form-urlencoded, unless -H gives one"),
+		timeout:        fs.Duration("timeout", 30*time.Second, "Request timeout (0 = none)"),
 		verbose:        fs.Bool("v", false, "Verbose output (show all headers without masking)"),
-		envFile:        fs.String("env-file", "", "Path to environment file (default: ./.env if exists)"),
+		envFile:        fs.String("env-file", "", "Path to environment file; must exist (default: ./.env if it exists)"),
 		sessionName:    fs.String("session", "", "Session name for persistent cookies and headers (created on first use)"),
 		sessionNew:     fs.Bool("session-new", false, "Reset the session before use: discard its stored cookies and headers"),
 		sessionHeaders: fs.Bool("session-save-headers", false, "Save custom headers to session"),
 		failStatus:     fs.Bool("fail", false, "Exit with a non-zero status code if the HTTP response is 4xx or 5xx (like curl --fail)"),
+		version:        fs.Bool("version", false, "Print version information and exit"),
 	}
-	fs.Var(&f.headers, "H", "HTTP headers (format: 'Key: Value'), can be specified multiple times")
+	fs.Var(&f.headers, "H", "HTTP headers (format: 'Key: Value'), can be specified multiple times. A Host header sets the request's Host")
 	fs.Var(&f.vars, "var", "Variables (format: 'key=value'), can be specified multiple times")
-	fs.Usage = func() {
-		fmt.Fprintf(output, "Usage: %s [OPTIONS] URL\n\n", fs.Name())
-		fmt.Fprintf(output, "A simple and secure API testing tool\n\n")
-		fmt.Fprintf(output, "Options:\n")
-		fs.PrintDefaults()
-		fmt.Fprintf(output, "\nExamples:\n")
-		fmt.Fprintf(output, "  # Simple GET request\n")
-		fmt.Fprintf(output, "  ilo-pana https://api.example.com/users\n\n")
-		fmt.Fprintf(output, "  # POST request with JSON data\n")
-		fmt.Fprintf(output, "  ilo-pana -X POST -d '{\"name\":\"test\"}' https://api.example.com/users\n\n")
-		fmt.Fprintf(output, "  # Multiple headers\n")
-		fmt.Fprintf(output, "  ilo-pana -H 'Authorization: Bearer token' -H 'Accept: application/json' https://api.example.com/protected\n\n")
-		fmt.Fprintf(output, "  # With variables\n")
-		fmt.Fprintf(output, "  ilo-pana -var BASE_URL=https://api.example.com -var TOKEN=abc123 '{{BASE_URL}}/users'\n\n")
-		fmt.Fprintf(output, "  # Using environment file\n")
-		fmt.Fprintf(output, "  ilo-pana --env-file .env.dev '{{BASE_URL}}/api/{{VERSION}}/users'\n\n")
-		fmt.Fprintf(output, "  # Using sessions\n")
-		fmt.Fprintf(output, "  ilo-pana --session dev --session-new https://api.example.com/login\n\n")
-		fmt.Fprintf(output, "  # Custom timeout\n")
-		fmt.Fprintf(output, "  ilo-pana -timeout 10s https://slow-api.example.com/endpoint\n")
-		fmt.Fprintf(output, "  # Fail on HTTP error status\n")
-		fmt.Fprintf(output, "  ilo-pana --fail https://api.example.com/endpoint\n")
-	}
 	return f
 }
 
-// parseHeaders converts a slice of header strings into a map
+// printUsage writes the usage text for fs to w.
+func printUsage(output io.Writer, fs *flag.FlagSet) {
+	fmt.Fprintf(output, "Usage: %s [OPTIONS] URL\n", fs.Name())
+	fmt.Fprintf(output, "       %s session <list|show|clear> ...\n\n", fs.Name())
+	fmt.Fprintf(output, "A simple and secure API testing tool\n\n")
+	fmt.Fprintf(output, "Options (may appear before or after the URL):\n")
+	fs.SetOutput(output)
+	fs.PrintDefaults()
+	fmt.Fprintf(output, "\nExamples:\n")
+	fmt.Fprintf(output, "  # Simple GET request\n")
+	fmt.Fprintf(output, "  ilo-pana https://api.example.com/users\n\n")
+	fmt.Fprintf(output, "  # POST request with JSON data (-d implies POST)\n")
+	fmt.Fprintf(output, "  ilo-pana -d '{\"name\":\"test\"}' https://api.example.com/users\n\n")
+	fmt.Fprintf(output, "  # Multiple headers\n")
+	fmt.Fprintf(output, "  ilo-pana -H 'Authorization: Bearer token' -H 'Accept: application/json' https://api.example.com/protected\n\n")
+	fmt.Fprintf(output, "  # With variables\n")
+	fmt.Fprintf(output, "  ilo-pana -var BASE_URL=https://api.example.com -var TOKEN=abc123 '{{BASE_URL}}/users'\n\n")
+	fmt.Fprintf(output, "  # Using environment file\n")
+	fmt.Fprintf(output, "  ilo-pana --env-file .env.dev '{{BASE_URL}}/api/{{VERSION}}/users'\n\n")
+	fmt.Fprintf(output, "  # Using sessions\n")
+	fmt.Fprintf(output, "  ilo-pana --session dev --session-new https://api.example.com/login\n\n")
+	fmt.Fprintf(output, "  # Custom timeout\n")
+	fmt.Fprintf(output, "  ilo-pana -timeout 10s https://slow-api.example.com/endpoint\n\n")
+	fmt.Fprintf(output, "  # Fail on HTTP error status\n")
+	fmt.Fprintf(output, "  ilo-pana --fail https://api.example.com/endpoint\n")
+}
+
+// parseHeaders converts a slice of header strings into a map. Header names
+// are case-insensitive: when a name repeats (even with different case), the
+// last value wins, under the spelling of the last occurrence, and a warning
+// is printed.
 func parseHeaders(headerStrings []string, stderr io.Writer) (map[string]string, error) {
 	headers := make(map[string]string)
+	spelling := make(map[string]string) // lowercase name -> key used in headers
 
 	for _, headerString := range headerStrings {
 		colonIndex := strings.Index(headerString, ":")
@@ -270,10 +391,12 @@ func parseHeaders(headerStrings []string, stderr io.Writer) (map[string]string, 
 			return nil, fmt.Errorf("empty header key in %q", headerString)
 		}
 
-		if _, exists := headers[key]; exists {
+		lower := strings.ToLower(key)
+		if previous, exists := spelling[lower]; exists {
 			fmt.Fprintf(stderr, "Warning: Duplicate header %q, using latest value\n", key)
+			delete(headers, previous)
 		}
-
+		spelling[lower] = key
 		headers[key] = value
 	}
 

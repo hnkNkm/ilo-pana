@@ -1,11 +1,13 @@
 package config
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHeaderList(t *testing.T) {
@@ -255,5 +257,178 @@ func TestParseWith_WarnsAboutUndefinedVariablesEverywhere(t *testing.T) {
 	}
 	if strings.Contains(stderr.String(), "KNOWN") {
 		t.Errorf("defined variable reported as undefined:\n%s", stderr.String())
+	}
+}
+
+// parseOK runs ParseWith with an empty --env-file so tests never read a
+// ./.env and returns the config and stderr output.
+func parseOK(t *testing.T, args ...string) (*Config, string) {
+	t.Helper()
+	envFile := filepath.Join(t.TempDir(), "empty.env")
+	if err := os.WriteFile(envFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var stderr strings.Builder
+	cfg, err := ParseWith(append([]string{"-env-file", envFile}, args...), &stderr)
+	if err != nil {
+		t.Fatalf("ParseWith(%v) error = %v\n%s", args, err, stderr.String())
+	}
+	return cfg, stderr.String()
+}
+
+func TestParseWith_FlagsMayFollowTheURL(t *testing.T) {
+	cfg, _ := parseOK(t, "https://x.test/a", "-X", "PUT", "-H", "A: 1", "-d", `{"k":1}`, "-timeout", "5s", "-v")
+	if cfg.URL != "https://x.test/a" || cfg.Method != "PUT" || cfg.Headers["A"] != "1" ||
+		cfg.Data != `{"k":1}` || cfg.Timeout != 5*time.Second || !cfg.Verbose {
+		t.Errorf("flags after the URL were not applied: %+v", cfg)
+	}
+
+	// Flags on both sides of the URL.
+	cfg, _ = parseOK(t, "-H", "A: 1", "https://x.test/a", "-H", "B: 2")
+	if cfg.Headers["A"] != "1" || cfg.Headers["B"] != "2" {
+		t.Errorf("headers = %v, want both", cfg.Headers)
+	}
+}
+
+func TestParseWith_DoubleDashEndsFlags(t *testing.T) {
+	cfg, _ := parseOK(t, "-X", "POST", "--", "https://x.test/a")
+	if cfg.URL != "https://x.test/a" || cfg.Method != "POST" {
+		t.Errorf("cfg = %+v", cfg)
+	}
+
+	// "--" as the value of a flag is not a terminator.
+	cfg, _ = parseOK(t, "-d", "--", "https://x.test/a", "-X", "PUT")
+	if cfg.Data != "--" || cfg.Method != "PUT" || cfg.URL != "https://x.test/a" {
+		t.Errorf("-d -- handled wrongly: %+v", cfg)
+	}
+
+	// Positionals after "--" are not parsed as flags (and are extra here).
+	var stderr strings.Builder
+	_, err := ParseWith([]string{"https://x.test/a", "--", "-X"}, &stderr)
+	if !errors.Is(err, ErrUsage) {
+		t.Errorf("error = %v, want ErrUsage for an extra positional after --", err)
+	}
+}
+
+func TestParseWith_ExtraPositionalsAreAUsageError(t *testing.T) {
+	var stderr strings.Builder
+	_, err := ParseWith([]string{"https://x.test/a", "POST", "{}"}, &stderr)
+	if !errors.Is(err, ErrUsage) {
+		t.Fatalf("error = %v, want ErrUsage", err)
+	}
+	if out := stderr.String(); !strings.Contains(out, "unexpected extra arguments") || !strings.Contains(out, "POST {}") || !strings.Contains(out, "Usage:") {
+		t.Errorf("stderr should explain the problem and show usage:\n%s", out)
+	}
+}
+
+func TestParseWith_DataImpliesPostAndContentType(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantMethod string
+		wantType   string
+	}{
+		{"no body", []string{"https://x.test"}, "GET", ""},
+		{"json body", []string{"-d", `{"a":1}`, "https://x.test"}, "POST", "application/json"},
+		{"json array", []string{"-d", `[1,2]`, "https://x.test"}, "POST", "application/json"},
+		{"json scalar", []string{"-d", `"hi"`, "https://x.test"}, "POST", "application/json"},
+		{"form body", []string{"-d", "a=1&b=2", "https://x.test"}, "POST", "application/x-www-form-urlencoded"},
+		{"braces but invalid json", []string{"-d", "{not json}", "https://x.test"}, "POST", "application/x-www-form-urlencoded"},
+		{"explicit method kept", []string{"-X", "put", "-d", "{}", "https://x.test"}, "PUT", "application/json"},
+		{"explicit GET kept", []string{"-X", "GET", "-d", "a=1", "https://x.test"}, "GET", "application/x-www-form-urlencoded"},
+		{"explicit content type kept", []string{"-H", "content-type: text/plain", "-d", "{}", "https://x.test"}, "POST", "text/plain"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, _ := parseOK(t, tt.args...)
+			if cfg.Method != tt.wantMethod {
+				t.Errorf("Method = %q, want %q", cfg.Method, tt.wantMethod)
+			}
+			got := ""
+			for k, v := range cfg.Headers {
+				if strings.EqualFold(k, "Content-Type") {
+					if got != "" {
+						t.Errorf("Content-Type present twice: %v", cfg.Headers)
+					}
+					got = v
+				}
+			}
+			if got != tt.wantType {
+				t.Errorf("Content-Type = %q, want %q", got, tt.wantType)
+			}
+		})
+	}
+}
+
+func TestParseWith_ExplicitMissingEnvFileIsAnError(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.env")
+	_, err := ParseWith([]string{"-env-file", missing, "https://x.test"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "missing.env") {
+		t.Fatalf("error = %v, want a failure naming the missing env file", err)
+	}
+}
+
+func TestParseWith_ImplicitDotEnvStaysOptional(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var stderr strings.Builder
+	if _, err := ParseWith([]string{"https://x.test"}, &stderr); err != nil {
+		t.Fatalf("ParseWith() without ./.env error = %v", err)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("unexpected diagnostics: %s", stderr.String())
+	}
+}
+
+func TestParseWith_HelpAndVersion(t *testing.T) {
+	for _, args := range [][]string{{"-h"}, {"--help"}, {"-help"}, {"-X", "POST", "-h"}, {"https://x.test", "-h"}} {
+		var stderr strings.Builder
+		_, err := ParseWith(args, &stderr)
+		if !errors.Is(err, ErrHelp) {
+			t.Errorf("ParseWith(%v) error = %v, want ErrHelp", args, err)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("ParseWith(%v) printed %q; help output is the caller's job", args, stderr.String())
+		}
+	}
+
+	cfg, err := ParseWith([]string{"--version"}, io.Discard)
+	if err != nil || !cfg.ShowVersion {
+		t.Errorf("ParseWith(--version) = %+v, %v; want ShowVersion without needing a URL", cfg, err)
+	}
+}
+
+func TestUsage_ListsEveryFlagAndMethod(t *testing.T) {
+	var out strings.Builder
+	Usage(&out)
+	for _, want := range []string{"-X", "-d", "-H", "-var", "-timeout", "-v", "-env-file", "-session", "-session-new", "-session-save-headers", "-fail", "-version",
+		"TRACE", "CONNECT", "session <list|show|clear>", "application/json"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("usage missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestParseWith_RejectsNegativeTimeout(t *testing.T) {
+	var stderr strings.Builder
+	_, err := ParseWith([]string{"-timeout", "-5s", "https://x.test"}, &stderr)
+	if !errors.Is(err, ErrUsage) || !strings.Contains(stderr.String(), "must not be negative") {
+		t.Errorf("error = %v, stderr = %q; want ErrUsage about a negative timeout", err, stderr.String())
+	}
+	if _, err := ParseWith([]string{"-timeout", "0", "https://x.test"}, io.Discard); err != nil {
+		t.Errorf("-timeout 0 error = %v, want allowed", err)
+	}
+}
+
+func TestParseHeaders_CaseInsensitiveDuplicatesLastWins(t *testing.T) {
+	var warn strings.Builder
+	got, err := parseHeaders([]string{"content-type: a", "X-Other: 1", "Content-Type: b"}, &warn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["Content-Type"] != "b" || got["X-Other"] != "1" {
+		t.Errorf("headers = %v, want Content-Type=b (last wins) and X-Other", got)
+	}
+	if !strings.Contains(warn.String(), "Duplicate header") {
+		t.Errorf("no duplicate warning: %q", warn.String())
 	}
 }
