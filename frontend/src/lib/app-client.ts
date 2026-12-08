@@ -3,6 +3,7 @@
 // only deal with plain data. Regenerating the bindings touches this file alone.
 
 import {
+	AssertionKinds,
 	CancelRequest,
 	DeleteCollection,
 	DeleteEnvironment,
@@ -34,6 +35,7 @@ export type SavedRequest = collection.SavedRequest;
 export type Environment = environment.Environment;
 export type AssertionRule = assertion.Rule;
 export type AssertionResult = assertion.Result;
+export type AssertionKindInfo = assertion.KindInfo;
 export type CurlRequest = curl.Request;
 
 export interface SendRequestInput {
@@ -131,6 +133,11 @@ export function toCurlParams(input: SendRequestInput): service.CurlParams {
 		environment: input.environment,
 		variables: input.variables,
 	});
+}
+
+/** The assertion kinds the backend supports, with descriptions. */
+export async function assertionKinds(): Promise<AssertionKindInfo[]> {
+	return AssertionKinds();
 }
 
 export async function generateCurl(input: SendRequestInput): Promise<string> {

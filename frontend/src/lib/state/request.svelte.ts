@@ -149,8 +149,8 @@ export class RequestState {
 
 	// ---- Assertions ----------------------------------------------------------
 
-	addAssertionRule() {
-		this.assertionRules.push({ id: newRowId(), name: '', kind: 'status_equals', target: '200' });
+	addAssertionRule(rule: { kind: string; target: string } = { kind: 'status_equals', target: '200' }) {
+		this.assertionRules.push({ id: newRowId(), name: '', kind: rule.kind, target: rule.target });
 	}
 
 	removeAssertionRule(id: string) {

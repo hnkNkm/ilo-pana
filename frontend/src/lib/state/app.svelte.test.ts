@@ -7,6 +7,7 @@ vi.mock('./confirm.svelte', () => ({ confirm: { ask: vi.fn() } }));
 vi.mock('../app-client', () => ({
 	sendRequest: vi.fn(),
 	cancelRequest: vi.fn(),
+	assertionKinds: vi.fn(),
 	readClipboard: vi.fn(),
 	writeClipboard: vi.fn(),
 	openImportFile: vi.fn(),
@@ -428,6 +429,20 @@ describe('cancellation', () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe('assertion kinds', () => {
+	it('are loaded from the backend, and a failure is reported without breaking the app', async () => {
+		const kinds = [{ kind: 'status_equals', usesTarget: true, usesExpected: false, description: 'Target: code.' }];
+		vi.mocked(client.assertionKinds).mockResolvedValueOnce(kinds);
+		await app.refreshAssertionKinds();
+		expect(app.assertionKinds).toEqual(kinds);
+
+		vi.mocked(client.assertionKinds).mockRejectedValueOnce(new Error('offline'));
+		await app.refreshAssertionKinds();
+		expect(app.assertionKinds).toEqual(kinds);
+		expect(notify.error).toHaveBeenCalledWith(expect.stringContaining('offline'));
 	});
 });
 

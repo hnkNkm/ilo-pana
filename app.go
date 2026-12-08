@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/collection"
 	"ilo-pana/internal/curl"
 	"ilo-pana/internal/environment"
@@ -52,6 +53,13 @@ func (a *App) ExecuteRequest(params service.RequestParams) (*service.ExecuteResu
 		ctx = context.Background()
 	}
 	return a.executor.Run(ctx, params)
+}
+
+// AssertionKinds lists the assertion kinds the backend supports, with
+// descriptions and which of Target/Expected each one uses, so the UI never
+// hard-codes them.
+func (a *App) AssertionKinds() []assertion.KindInfo {
+	return assertion.Kinds()
 }
 
 // CancelRequest aborts the in-flight request started with the given

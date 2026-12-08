@@ -707,3 +707,30 @@ func TestExecuteRequest_AssertionsInTheSameRoundTrip(t *testing.T) {
 		}
 	})
 }
+
+func TestAssertionKinds(t *testing.T) {
+	kinds := newTestApp(t).AssertionKinds()
+	if len(kinds) == 0 {
+		t.Fatal("AssertionKinds() is empty")
+	}
+	byKind := map[string]bool{}
+	for _, k := range kinds {
+		if k.Description == "" || byKind[string(k.Kind)] {
+			t.Errorf("kind %+v has no description or is duplicated", k)
+		}
+		byKind[string(k.Kind)] = true
+	}
+	for _, want := range []string{"status_equals", "body_matches", "json_path_length", "json_path_type", "header_equals", "response_time_below"} {
+		if !byKind[want] {
+			t.Errorf("AssertionKinds() lacks %q", want)
+		}
+	}
+
+	// The frontend reads these exact JSON keys.
+	out, _ := json.Marshal(kinds[0])
+	for _, key := range []string{`"kind":`, `"usesTarget":`, `"usesExpected":`, `"description":`} {
+		if !strings.Contains(string(out), key) {
+			t.Errorf("JSON %s lacks %s", out, key)
+		}
+	}
+}

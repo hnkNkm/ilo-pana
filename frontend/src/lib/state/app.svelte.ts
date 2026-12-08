@@ -3,6 +3,7 @@
 // actions that coordinate them with the request editor state.
 
 import {
+	assertionKinds,
 	cancelRequest,
 	exportCollectionToFile,
 	openImportFile,
@@ -20,6 +21,7 @@ import {
 	type Collection,
 	type SavedRequest,
 } from '../app-client';
+import type { KindInfo } from '../assertion-kinds';
 import { extractErrorMessage, isCancelledError } from '../format';
 import {
 	addHistoryEntry,
@@ -55,6 +57,8 @@ export class AppState {
 	history = $state<HistoryEntry[]>(loadHistory(storage));
 	historyUrls = $derived([...new Set(this.history.map((h) => h.url))]);
 	environments = $state<string[]>([]);
+	/** Assertion kinds from the backend; the Assertions tab is driven by this list. */
+	assertionKinds = $state<KindInfo[]>([]);
 	collections = $state<Collection[]>([]);
 
 	private readonly req: RequestState;
@@ -203,6 +207,14 @@ export class AppState {
 		if (!confirmed) return;
 		this.history = [];
 		clearHistory(storage);
+	}
+
+	async refreshAssertionKinds() {
+		try {
+			this.assertionKinds = await assertionKinds();
+		} catch (e) {
+			notify.error(`Could not load assertion kinds: ${extractErrorMessage(e)}`);
+		}
 	}
 
 	// ---- Environments --------------------------------------------------------

@@ -110,6 +110,7 @@
 		window.addEventListener('pagehide', persistDraft.flush);
 		void app.refreshCollections();
 		void app.refreshEnvironments();
+		void app.refreshAssertionKinds();
 		return () => {
 			stopTheme();
 			window.removeEventListener('dragenter', handleDragEnter, true);

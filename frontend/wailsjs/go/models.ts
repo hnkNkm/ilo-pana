@@ -1,5 +1,23 @@
 export namespace assertion {
 	
+	export class KindInfo {
+	    kind: string;
+	    usesTarget: boolean;
+	    usesExpected: boolean;
+	    description: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new KindInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.usesTarget = source["usesTarget"];
+	        this.usesExpected = source["usesExpected"];
+	        this.description = source["description"];
+	    }
+	}
 	export class Rule {
 	    name: string;
 	    kind: string;
