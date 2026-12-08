@@ -50,6 +50,33 @@ describe('loadHistory', () => {
 		expect(loaded[0].assertions).toEqual([]);
 	});
 
+	it('keeps timestamps aligned when invalid elements are interleaved', () => {
+		const stored = [
+			{ method: 'GET', url: 'https://a.example', timestamp: 1 },
+			null,
+			'junk',
+			{ method: 'POST', url: 'https://b.example', timestamp: 2 },
+			42,
+			{ method: 'PUT', url: 'https://c.example' },
+		];
+		const loaded = loadHistory(createStorage({ [HISTORY_KEY]: JSON.stringify(stored) }));
+		expect(loaded.map((e) => [e.url, e.timestamp])).toEqual([
+			['https://a.example', 1],
+			['https://b.example', 2],
+			['https://c.example', 0],
+		]);
+	});
+
+	it('restores a valid outcome and ignores a malformed one', () => {
+		const stored = [
+			{ ...draft({ url: 'https://a.example' }), timestamp: 1, outcome: { status: 404, elapsedMs: 12 } },
+			{ ...draft({ url: 'https://b.example' }), timestamp: 2, outcome: { status: 'error', elapsedMs: 5 } },
+			{ ...draft({ url: 'https://c.example' }), timestamp: 3, outcome: { status: 'boom' } },
+		];
+		const loaded = loadHistory(createStorage({ [HISTORY_KEY]: JSON.stringify(stored) }));
+		expect(loaded.map((e) => e.outcome)).toEqual([{ status: 404, elapsedMs: 12 }, { status: 'error', elapsedMs: 5 }, undefined]);
+	});
+
 	it('drops entries that are not objects', () => {
 		const stored = [{ method: 'GET', url: 'https://a.example', timestamp: 1 }, null, 'junk', 42];
 		const loaded = loadHistory(createStorage({ [HISTORY_KEY]: JSON.stringify(stored) }));
@@ -64,6 +91,14 @@ describe('addHistoryEntry', () => {
 		expect(next).toHaveLength(2);
 		expect(next[0].url).toBe('https://b.example');
 		expect(next[0].timestamp).toBe(2);
+	});
+
+	it('records the outcome of the request, including failures', () => {
+		const ok = addHistoryEntry([], draft(), 1, { status: 200, elapsedMs: 42 });
+		expect(ok[0].outcome).toEqual({ status: 200, elapsedMs: 42 });
+		const failed = addHistoryEntry(ok, draft({ url: 'https://down.example' }), 2, { status: 'error', elapsedMs: 3 });
+		expect(failed[0].outcome).toEqual({ status: 'error', elapsedMs: 3 });
+		expect(addHistoryEntry([], draft(), 3)[0]).not.toHaveProperty('outcome');
 	});
 
 	it('masks sensitive headers', () => {

@@ -11,6 +11,8 @@
 //     as-is because saving them is intentional; auth and file contents are
 //     still excluded.
 
+import { clampTimeoutSec } from './request-rules';
+
 // Version 2 added `auth`. Older entries (v1, or unversioned) load with
 // auth = none; deserializeDraft always returns the current version.
 // `sessionNew` is deliberately not part of a draft: "new session" resets the
@@ -121,6 +123,11 @@ export function deserializeDraft(raw: string): RequestDraft | null {
 	} catch {
 		return null;
 	}
+	return draftFromUnknown(data);
+}
+
+/** Like deserializeDraft for an already-parsed value (e.g. one element of a stored array). */
+export function draftFromUnknown(data: unknown): RequestDraft | null {
 	if (typeof data !== 'object' || data === null) return null;
 	const src = data as Record<string, unknown>;
 	const draft = emptyDraft();
@@ -130,7 +137,7 @@ export function deserializeDraft(raw: string): RequestDraft | null {
 	if (src.bodyFormat === 'raw' || src.bodyFormat === 'form-data' || src.bodyFormat === 'urlencoded') {
 		draft.bodyFormat = src.bodyFormat;
 	}
-	if (typeof src.timeoutSec === 'number') draft.timeoutSec = src.timeoutSec;
+	if (typeof src.timeoutSec === 'number') draft.timeoutSec = clampTimeoutSec(src.timeoutSec);
 	if (typeof src.sessionName === 'string') draft.sessionName = src.sessionName;
 	if (typeof src.auth === 'object' && src.auth !== null) {
 		const auth = src.auth as Record<string, unknown>;

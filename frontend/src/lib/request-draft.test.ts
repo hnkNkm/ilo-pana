@@ -75,6 +75,11 @@ describe('request-draft round-trip', () => {
 		expect(deserializeDraft(JSON.stringify({ auth: { type: 'bearer', username: 'x' } }))!.auth).toEqual({ type: 'bearer', username: '' });
 	});
 
+	it('clamps a stored out-of-range timeout', () => {
+		expect(deserializeDraft(JSON.stringify({ timeoutSec: 99999 }))!.timeoutSec).toBe(300);
+		expect(deserializeDraft(JSON.stringify({ timeoutSec: -1 }))!.timeoutSec).toBe(1);
+	});
+
 	it('returns null for invalid input', () => {
 		expect(deserializeDraft('not json')).toBeNull();
 		expect(deserializeDraft('null')).toBeNull();

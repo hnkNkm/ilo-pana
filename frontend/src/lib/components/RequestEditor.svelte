@@ -18,6 +18,8 @@
 		type DraftAuthType,
 		type RequestDraft,
 	} from '$lib/request-draft';
+	import { clampTimeoutSec, bodyWarning, requestPayload, sendBlockedReason } from '$lib/request-rules';
+	import type { HistoryOutcome } from '$lib/history';
 	import {
 		evaluateAssertions,
 		generateCurl,
@@ -47,6 +49,7 @@
 		collectionError,
 		collectionMessage,
 		onresponse,
+		onsent,
 		onerror,
 		onrequeststate,
 		oncollectionchanged,
@@ -61,6 +64,7 @@
 		collectionError: string;
 		collectionMessage: string;
 		onresponse?: (result: ResponseData, assertionResults: AssertionResult[]) => void;
+		onsent?: (draft: RequestDraft, outcome: HistoryOutcome) => void;
 		onerror?: (message: string) => void;
 		onrequeststate?: (loading: boolean) => void;
 		oncollectionchanged?: () => void;
@@ -97,12 +101,14 @@
 		type: 'text' | 'file';
 		fileName: string;
 		fileContent: number[];
+		/** False until a file is chosen in this session (restored drafts carry no content). */
+		fileReady: boolean;
 		contentType: string;
 	}
 	let formFields = $state<FormFieldRow[]>([]);
 
 	function addFormField() {
-		formFields = [...formFields, { id: newRowId(), key: '', value: '', type: 'text', fileName: '', fileContent: [], contentType: '' }];
+		formFields = [...formFields, { id: newRowId(), key: '', value: '', type: 'text', fileName: '', fileContent: [], fileReady: false, contentType: '' }];
 	}
 
 	function removeFormField(id: string) {
@@ -129,6 +135,7 @@
 			if (!row) return;
 			row.fileName = file.name;
 			row.fileContent = Array.from(new Uint8Array(buf));
+			row.fileReady = true;
 			row.contentType = file.type || 'application/octet-stream';
 			formFields = formFields;
 		});
@@ -139,7 +146,19 @@
 	]);
 	let queryParams = $state<Array<{ id: string; key: string; value: string; enabled: boolean }>>([]);
 	let variables = $state<Array<{ id: string; key: string; value: string }>>([]);
-	let timeoutSec = $state(30);
+	let timeoutSec = $state<number | null>(30);
+	const effectiveTimeout = $derived(clampTimeoutSec(timeoutSec));
+
+	// What is actually sent: HEAD never carries a body.
+	function sentPayload() {
+		return requestPayload(selectedMethod, { body: requestBody, bodyFormat, formFields });
+	}
+	const blockedReason = $derived(sendBlockedReason(selectedMethod, { body: requestBody, bodyFormat, formFields }));
+	const bodyWarn = $derived(bodyWarning(selectedMethod, { body: requestBody, bodyFormat, formFields }));
+
+	// The Body tab is unavailable for HEAD; fall back so a disabled tab cannot stay open.
+	let activeTab = $state('params');
+	const shownTab = $derived(activeTab === 'body' && selectedMethod === 'HEAD' ? 'params' : activeTab);
 	let sessionName = $state('');
 	let sessionNew = $state(false);
 	let authType = $state<DraftAuthType>('none');
@@ -213,7 +232,7 @@
 				hasFile: f.type === 'file',
 			})),
 			variables: variables.filter((v) => v.key?.trim()).map((v) => ({ key: v.key, value: v.value })),
-			timeoutSec,
+			timeoutSec: effectiveTimeout,
 			sessionName,
 			auth: { type: authType, username: authType === 'basic' ? authUsername : '' },
 			environment: environmentName,
@@ -239,14 +258,11 @@
 				type: f.type,
 				fileName: f.fileName,
 				fileContent: [],
+				fileReady: false,
 				contentType: f.contentType,
 			}))
 		);
-		headers = ensureRowIds(
-			draft.headers.length
-				? draft.headers.map((h) => ({ key: h.key, value: h.value }))
-				: [{ key: 'Content-Type', value: 'application/json' }]
-		);
+		headers = ensureRowIds(draft.headers.map((h) => ({ key: h.key, value: h.value })));
 		variables = ensureRowIds(draft.variables.map((v) => ({ key: v.key, value: v.value })));
 		timeoutSec = draft.timeoutSec;
 		sessionName = draft.sessionName;
@@ -285,7 +301,13 @@
 	}
 
 	export async function send() {
-		if (isLoading || !url.trim()) return;
+		if (isLoading || !url.trim() || blockedReason) return;
+		// Capture everything now: the user may keep editing while the request runs.
+		const draft = snapshotDraft();
+		const payload = sentPayload();
+		const timeout = effectiveTimeout;
+		const startedAt = performance.now();
+		let outcome: HistoryOutcome = { status: 'error', elapsedMs: 0 };
 		onrequeststate?.(true);
 		onerror?.('');
 
@@ -293,11 +315,11 @@
 			const result = await sendRequestToBackend({
 				method: selectedMethod,
 				url,
-				body: requestBody,
-				bodyFormat,
-				formFields,
+				body: payload.body,
+				bodyFormat: payload.bodyFormat,
+				formFields: payload.formFields,
 				headers: buildHeadersMap(),
-				timeoutSec,
+				timeoutSec: timeout,
 				sessionName,
 				sessionNew,
 				variables: Object.fromEntries(
@@ -305,6 +327,7 @@
 				),
 				environment: environmentName,
 			});
+			outcome = { status: result.statusCode, elapsedMs: result.elapsedMs };
 
 			// Run configured assertions against the response
 			assertionError = '';
@@ -319,12 +342,14 @@
 			}
 			onresponse?.(result, results);
 		} catch (err) {
+			outcome = { status: 'error', elapsedMs: Math.round(performance.now() - startedAt) };
 			onerror?.(extractErrorMessage(err));
 		} finally {
 			// "New session" resets the stored session, so it applies to one send only.
 			sessionNew = false;
 			onrequeststate?.(false);
 		}
+		onsent?.(draft, outcome);
 	}
 
 	// ---- Header rows --------------------------------------------------------
@@ -485,7 +510,7 @@
 	async function copyAsCurl() {
 		onerror?.('');
 		try {
-			const cmd = await generateCurl(selectedMethod, url, buildHeadersMap(), requestBody);
+			const cmd = await generateCurl(selectedMethod, url, buildHeadersMap(), sentPayload().body);
 			await navigator.clipboard.writeText(cmd);
 			onerror?.('');
 		} catch (e) {
@@ -541,7 +566,7 @@
 			</datalist>
 			<Button
 				onclick={send}
-				disabled={isLoading || !url}
+				disabled={isLoading || !url || !!blockedReason}
 				class="min-w-32 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-semibold shadow-md transition-all transform hover:scale-105"
 			>
 				{#if isLoading}
@@ -564,6 +589,12 @@
 			</Button>
 		</div>
 
+		{#if blockedReason}
+			<p class="text-xs text-amber-600 dark:text-amber-400">{blockedReason}</p>
+		{/if}
+		{#if bodyWarn && selectedMethod === 'HEAD'}
+			<p class="text-xs text-amber-600 dark:text-amber-400">{bodyWarn}</p>
+		{/if}
 		<!-- Options row: timeout, session -->
 		<div class="flex flex-wrap items-end gap-3">
 			<div class="flex items-center gap-2">
@@ -576,6 +607,9 @@
 					bind:value={timeoutSec}
 					class="w-24 text-right font-mono"
 				/>
+				{#if timeoutSec !== effectiveTimeout}
+					<span class="text-xs text-amber-600 dark:text-amber-400 whitespace-nowrap">Will be sent as {effectiveTimeout}s</span>
+				{/if}
 			</div>
 			<div class="flex items-center gap-2">
 				<Label for="session-name-input" class="whitespace-nowrap text-sm">Session</Label>
@@ -686,7 +720,7 @@
 		</div>
 
 		<!-- Request Configuration Tabs -->
-		<Tabs value="params" class="w-full">
+		<Tabs bind:value={() => shownTab, (v) => (activeTab = v)} class="w-full">
 		<TabsList class="grid w-full grid-cols-6">
 			<TabsTrigger value="params">Params</TabsTrigger>
 			<TabsTrigger value="headers">Headers</TabsTrigger>
@@ -698,7 +732,7 @@
 			</TabsTrigger>
 			<TabsTrigger value="variables">Variables</TabsTrigger>
 			<TabsTrigger value="assertions">Assertions</TabsTrigger>
-			<TabsTrigger value="body" disabled={selectedMethod === 'GET' || selectedMethod === 'HEAD'}>Body</TabsTrigger>
+			<TabsTrigger value="body" disabled={selectedMethod === 'HEAD'}>Body</TabsTrigger>
 		</TabsList>
 
 			<!-- Params Tab -->
@@ -926,6 +960,9 @@
 			<!-- Body Tab -->
 			<TabsContent value="body">
 				<div class="space-y-2">
+					{#if bodyWarn}
+						<p class="text-xs text-amber-600 dark:text-amber-400">{bodyWarn}</p>
+					{/if}
 					<div class="flex flex-wrap gap-2">
 						<div class="w-36">
 							<Select type="single" bind:value={bodyFormat}>
@@ -991,8 +1028,14 @@
 											>
 												Choose file
 											</Button>
-											<span class="text-xs font-mono text-slate-400 truncate">
-												{f.fileName || 'No file chosen'}
+											<span class="text-xs font-mono truncate {f.fileReady ? 'text-slate-400' : 'text-amber-600 dark:text-amber-400'}">
+												{#if f.fileReady}
+													{f.fileName}
+												{:else if f.fileName}
+													Re-attach file (was {f.fileName})
+												{:else}
+													No file chosen
+												{/if}
 											</span>
 										</div>
 									{/if}

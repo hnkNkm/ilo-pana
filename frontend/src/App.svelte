@@ -7,8 +7,15 @@
 	import CollectionsPanel from '$lib/components/CollectionsPanel.svelte';
 	import EnvironmentPanel from '$lib/components/EnvironmentPanel.svelte';
 	import ResponseViewer from '$lib/components/ResponseViewer.svelte';
-	import { addHistoryEntry, clearHistory, loadHistory, saveHistory, type HistoryEntry } from '$lib/history';
-	import { fromSavedRequest } from '$lib/request-draft';
+	import {
+		addHistoryEntry,
+		clearHistory,
+		loadHistory,
+		saveHistory,
+		type HistoryEntry,
+		type HistoryOutcome,
+	} from '$lib/history';
+	import { fromSavedRequest, type RequestDraft } from '$lib/request-draft';
 	import { extractErrorMessage } from '$lib/format';
 	import {
 		deleteCollection,
@@ -47,10 +54,10 @@
 	let history = $state<HistoryEntry[]>(loadHistory(localStorage));
 	const historyUrls = $derived([...new Set(history.map((h) => h.url))]);
 
-	function saveToHistory() {
-		const editor = requestEditor;
-		if (!editor) return;
-		history = addHistoryEntry(history, editor.snapshotDraft());
+	// Records the request exactly as it was when Send was pressed, whether or
+	// not a response arrived.
+	function recordHistory(draft: RequestDraft, outcome: HistoryOutcome) {
+		history = addHistoryEntry(history, draft, Date.now(), outcome);
 		saveHistory(history, localStorage);
 	}
 
@@ -76,7 +83,6 @@
 			.map(([k, v]) => `${k}: ${v}`)
 			.join('\n');
 		assertionResults = results;
-		saveToHistory();
 	}
 
 	// ---- Keyboard shortcuts -------------------------------------------------
@@ -206,6 +212,7 @@
 			{collectionError}
 			{collectionMessage}
 			onresponse={onResponse}
+			onsent={recordHistory}
 			onerror={(m) => (error = m)}
 			onrequeststate={(l) => (isLoading = l)}
 			oncollectionchanged={refreshCollections}
