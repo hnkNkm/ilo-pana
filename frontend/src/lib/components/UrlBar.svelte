@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
+		import VarField from '$lib/components/VarField.svelte';
 	import { Select, SelectContent, SelectItem, SelectTrigger } from '$lib/components/ui/select';
 	import Send from '@lucide/svelte/icons/send';
 	import Copy from '@lucide/svelte/icons/copy';
@@ -17,9 +17,11 @@
 	// History suggestions (a popover instead of a native datalist, whose
 	// indicator glyph sat inside the field and scrolled the text).
 	let open = $state(false);
+	// The variable list ({{ completion) takes the place of the history list while it is open.
+	let variableList = $state(false);
 	let highlighted = $state(-1);
 	const suggestions = $derived(suggestUrls(app.historyUrls, request.url));
-	const showSuggestions = $derived(open && suggestions.length > 0);
+	const showSuggestions = $derived(open && !variableList && suggestions.length > 0);
 
 	function choose(url: string) {
 		request.setUrl(url);
@@ -67,29 +69,28 @@
 		</SelectContent>
 	</Select>
 	<div class="relative min-w-0 flex-1">
-		<Input
+		<VarField
 			id="request-url"
-			type="text"
-			inputmode="url"
-			autocomplete="off"
-			spellcheck={false}
+			label="Request URL"
 			placeholder="Enter request URL (e.g., https://pokeapi.co/api/v2/pokemon/pikachu)"
-			aria-label="Request URL"
-			role="combobox"
-			aria-expanded={showSuggestions}
-			aria-controls="url-suggestions"
-			aria-autocomplete="list"
-			aria-activedescendant={highlighted >= 0 ? `url-suggestion-${highlighted}` : undefined}
 			value={request.url}
-			oninput={(e) => {
-				request.setUrl(e.currentTarget.value);
+			oninput={(url) => {
+				request.setUrl(url);
 				open = true;
 				highlighted = -1;
 			}}
 			onfocus={() => (open = true)}
 			onblur={() => (open = false)}
 			onkeydown={onUrlKeydown}
-			class="font-mono"
+			bind:completing={variableList}
+			attrs={{
+				inputmode: 'url',
+				role: 'combobox',
+				'aria-expanded': showSuggestions,
+				'aria-controls': 'url-suggestions',
+				'aria-autocomplete': 'list',
+				'aria-activedescendant': highlighted >= 0 ? `url-suggestion-${highlighted}` : undefined,
+			}}
 		/>
 		{#if showSuggestions}
 			<ul

@@ -1,10 +1,14 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
-	import { Textarea } from '$lib/components/ui/textarea';
 	import { Select, SelectContent, SelectItem, SelectTrigger } from '$lib/components/ui/select';
 	import Plus from '@lucide/svelte/icons/plus';
+	import WandSparkles from '@lucide/svelte/icons/wand-sparkles';
 	import X from '@lucide/svelte/icons/x';
+	import VarField from '$lib/components/VarField.svelte';
+	import { BODY_KINDS, kindLabel, type BodyKind } from '$lib/body-types';
+	import { beautifyJsonBody, LIVE_CHECK_LIMIT, validateJsonBody } from '$lib/json-body';
+	import { notify } from '$lib/notify';
 	import { request } from '$lib/state/request.svelte';
 
 	function fileInputId(id: string) {
@@ -15,33 +19,92 @@
 		const file = input.files?.[0];
 		if (file) void request.attachFile(id, file);
 	}
+
+	const isJson = $derived(request.bodyKind === 'json');
+	const checkable = $derived(isJson && request.body.length <= LIVE_CHECK_LIMIT);
+	const jsonProblem = $derived(checkable ? validateJsonBody(request.body) : null);
+
+	const placeholders: Record<string, string> = {
+		json: '{ "name": "pikachu" }',
+		text: 'Plain text',
+		xml: '<pokemon name="pikachu"/>',
+		html: '<p>Hello</p>',
+	};
+
+	function beautify() {
+		const result = beautifyJsonBody(request.body);
+		if (result.ok) {
+			request.body = result.text;
+		} else {
+			notify.error(result.error ? `Cannot beautify: ${result.error.message} (line ${result.error.line}, column ${result.error.column}).` : 'Cannot beautify this body.');
+		}
+	}
+
+	function showError() {
+		if (!jsonProblem) return;
+		const el = document.getElementById('request-body') as HTMLTextAreaElement | null;
+		el?.focus();
+		el?.setSelectionRange(jsonProblem.offset, Math.min(jsonProblem.offset + 1, request.body.length));
+	}
 </script>
 
 <div class="space-y-2">
 	{#if request.bodyWarn}
 		<p class="text-xs text-warning" role="status">{request.bodyWarn}</p>
 	{/if}
-	<div class="flex flex-wrap gap-2">
-		<div class="w-36">
-			<Select type="single" bind:value={request.bodyFormat}>
+	<div class="flex flex-wrap items-center gap-2">
+		<div class="w-48">
+			<Select type="single" value={request.bodyKind} onValueChange={(v) => request.setBodyKind(v as BodyKind)}>
 				<SelectTrigger aria-label="Body type">
-					<span>{request.bodyFormat === 'raw' ? 'Raw' : request.bodyFormat === 'form-data' ? 'Form-Data' : 'URL Encoded'}</span>
+					<span>{kindLabel(request.bodyKind)}</span>
 				</SelectTrigger>
 				<SelectContent>
-					<SelectItem value="raw">Raw</SelectItem>
-					<SelectItem value="form-data">Form-Data</SelectItem>
-					<SelectItem value="urlencoded">URL Encoded</SelectItem>
+					{#each BODY_KINDS as k (k.kind)}
+						<SelectItem value={k.kind}>{k.label}</SelectItem>
+					{/each}
 				</SelectContent>
 			</Select>
 		</div>
+		{#if isJson}
+			<Button variant="outline" size="sm" onclick={beautify} disabled={request.body.trim() === ''} title="Re-indent the JSON body">
+				<WandSparkles class="h-4 w-4" aria-hidden="true" /> Beautify
+			</Button>
+		{/if}
 	</div>
-	{#if request.bodyFormat === 'raw'}
-		<Textarea
-			placeholder="Request body (JSON, XML, etc.)"
-			aria-label="Request body"
-			bind:value={request.body}
-			class="min-h-[140px] font-mono text-sm"
+	{#if request.contentTypeNotice}
+		{@const notice = request.contentTypeNotice}
+		<div class="flex flex-wrap items-center gap-2 text-xs text-warning" role="status">
+			<span>{notice.message}</span>
+			{#if request.bodyFormat === 'raw'}
+				<Button variant="outline" size="sm" class="h-7 text-xs" onclick={() => request.applyContentType(notice.wanted)}>Use {notice.wanted}</Button>
+			{/if}
+			<Button variant="ghost" size="sm" class="h-7 text-xs" onclick={() => (request.contentTypeNotice = null)}>Dismiss</Button>
+		</div>
+	{/if}
+	{#if request.bodyKind === 'none'}
+		<p class="rounded-md border-2 border-dashed p-4 text-center text-sm text-muted-foreground">This request is sent without a body.</p>
+	{:else if request.bodyFormat === 'raw'}
+		<VarField
+			id="request-body"
+			label="Request body"
+			placeholder={placeholders[request.bodyKind] ?? ''}
+			value={request.body}
+			oninput={(v) => (request.body = v)}
+			multiline
+			fieldClass="min-h-[140px]"
 		/>
+		{#if isJson && request.body.trim() !== ''}
+			{#if !checkable}
+				<p class="text-xs text-muted-foreground">Too large to check while typing.</p>
+			{:else if jsonProblem}
+				<p class="flex flex-wrap items-center gap-2 text-xs text-warning" role="status">
+					<span>Invalid JSON: {jsonProblem.message} (line {jsonProblem.line}, column {jsonProblem.column}).</span>
+					<Button variant="ghost" size="sm" class="h-6 px-2 text-xs" onclick={showError}>Go to error</Button>
+				</p>
+			{:else}
+				<p class="text-xs text-success">Valid JSON</p>
+			{/if}
+		{/if}
 	{:else}
 		<div class="space-y-2">
 			{#each request.formFields as f (f.id)}

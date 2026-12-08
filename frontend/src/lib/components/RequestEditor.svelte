@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Tabs, TabsContent, TabsList, TabsTrigger } from '$lib/components/ui/tabs';
 	import UrlBar from '$lib/components/UrlBar.svelte';
+	import ResolvedUrl from '$lib/components/ResolvedUrl.svelte';
 	import OptionsBar from '$lib/components/OptionsBar.svelte';
 	import KeyValueTable from '$lib/components/KeyValueTable.svelte';
 	import AuthTab from '$lib/components/AuthTab.svelte';
@@ -23,6 +24,7 @@
 <section class="space-y-3 p-3" aria-labelledby="request-heading">
 	<h2 id="request-heading" class="sr-only">Request</h2>
 	<UrlBar />
+	<ResolvedUrl />
 
 	{#if request.blockedReason}
 		<p class="text-xs text-warning" role="status">{request.blockedReason}</p>
@@ -65,6 +67,9 @@
 		<TabsContent value="headers" class="space-y-2">
 			<KeyValueTable
 				bind:rows={request.headers}
+				showEnabled
+				warnDuplicates
+				variableValues
 				keyPlaceholder="Header name"
 				valuePlaceholder="Header value"
 				addLabel="Add Header"
@@ -82,6 +87,7 @@
 			</p>
 			<KeyValueTable
 				bind:rows={request.variables}
+				showEnabled
 				keyPlaceholder="Variable name"
 				valuePlaceholder="Variable value"
 				addLabel="Add Variable"
