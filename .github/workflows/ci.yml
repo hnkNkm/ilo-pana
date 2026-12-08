@@ -52,6 +52,14 @@ jobs:
       - name: Vet
         run: go vet -tags webkit2_41 ./...
 
+      # Runs after the frontend build (the root package embeds frontend/dist)
+      # and the GTK/WebKit install, with the same build tag as vet and test.
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: latest
+          args: --build-tags webkit2_41
+
       - name: Test
         run: go test -race -tags webkit2_41 ./...
 
