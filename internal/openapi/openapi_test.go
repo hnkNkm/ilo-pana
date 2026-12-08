@@ -132,7 +132,8 @@ func TestParseV3YAML(t *testing.T) {
 	if list.Name != "listPets" || list.Method != "GET" {
 		t.Errorf("unexpected first endpoint: %+v", list)
 	}
-	if list.URL != "https://api.example.com/v1/pets?limit=20&sort=" {
+	// "sort" is optional without example/default, so it is left out.
+	if list.URL != "https://api.example.com/v1/pets?limit=20" {
 		t.Errorf("URL = %q", list.URL)
 	}
 	if list.Headers["X-Trace"] != "abc" {
@@ -171,8 +172,17 @@ func TestParseV3JSON(t *testing.T) {
 		t.Fatalf("got %d endpoints, want 1", len(doc.Endpoints))
 	}
 	ping := doc.Endpoints[0]
-	if ping.URL != "/ping" {
-		t.Errorf("URL = %q, want /ping (no servers)", ping.URL)
+	if ping.URL != "{{baseUrl}}/ping" {
+		t.Errorf("URL = %q, want {{baseUrl}}/ping (no servers)", ping.URL)
+	}
+	if _, ok := ping.Variables["baseUrl"]; !ok {
+		t.Errorf("baseUrl should be registered as a variable: %v", ping.Variables)
+	}
+	if len(doc.Warnings) != 1 || !strings.Contains(doc.Warnings[0], "{{baseUrl}}") {
+		t.Errorf("Warnings = %v, want a note about the baseUrl prefix", doc.Warnings)
+	}
+	if ping.Headers["Content-Type"] != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", ping.Headers["Content-Type"])
 	}
 	if !strings.Contains(ping.Body, `"2024-01-01T00:00:00Z"`) {
 		t.Errorf("date-time format not generated: %s", ping.Body)
@@ -209,36 +219,41 @@ func TestParseErrors(t *testing.T) {
 }
 
 func TestExampleFromSchema(t *testing.T) {
-	refs := map[string]any{
-		"Node": map[string]any{
-			"type":       "object",
-			"properties": map[string]any{"child": map[string]any{"$ref": "#/components/schemas/Node"}},
-		},
-	}
+	p := newParser(map[string]any{
+		"components": map[string]any{"schemas": map[string]any{
+			"Node": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"child": map[string]any{"$ref": "#/components/schemas/Node"}},
+			},
+		}},
+	}, false)
 	// Recursive schema must terminate.
-	v := exampleFromSchema(refs["Node"].(map[string]any), refs, 0)
+	node, _ := p.resolve("#/components/schemas/Node")
+	v := p.example(node, 0)
 	if _, ok := v.(map[string]any); !ok {
 		t.Errorf("recursive schema should yield an object, got %#v", v)
 	}
 
-	enum := exampleFromSchema(map[string]any{"type": "string", "enum": []any{"a", "b"}}, nil, 0)
+	enum := p.example(map[string]any{"type": "string", "enum": []any{"a", "b"}}, 0)
 	if enum != "a" {
 		t.Errorf("enum example = %#v, want a", enum)
 	}
 
-	flag := exampleFromSchema(map[string]any{"type": "boolean"}, nil, 0)
+	flag := p.example(map[string]any{"type": "boolean"}, 0)
 	if flag != false {
 		t.Errorf("boolean example = %#v, want false", flag)
 	}
 }
 
 func TestExampleFromSchemaAllOfMergesAllMembers(t *testing.T) {
-	refs := map[string]any{
-		"Base": map[string]any{
-			"type":       "object",
-			"properties": map[string]any{"id": map[string]any{"type": "integer"}},
-		},
-	}
+	p := newParser(map[string]any{
+		"components": map[string]any{"schemas": map[string]any{
+			"Base": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"id": map[string]any{"type": "integer"}},
+			},
+		}},
+	}, false)
 	schema := map[string]any{
 		"allOf": []any{
 			map[string]any{"$ref": "#/components/schemas/Base"},
@@ -253,7 +268,7 @@ func TestExampleFromSchemaAllOfMergesAllMembers(t *testing.T) {
 			},
 		},
 	}
-	v := exampleFromSchema(schema, refs, 0).(map[string]any)
+	v := p.example(schema, 0).(map[string]any)
 	for _, want := range []string{"id", "name", "nested"} {
 		if _, ok := v[want]; !ok {
 			t.Errorf("allOf merge missing property %q, got %#v", want, v)

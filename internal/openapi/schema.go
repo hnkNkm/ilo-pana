@@ -1,14 +1,88 @@
 package openapi
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 // maxRefDepth guards against infinite recursion on recursive $refs.
 const maxRefDepth = 6
 
-// exampleFromSchema generates a representative example value from a JSON
-// schema. It prefers explicit example/default/enum/const values and falls
-// back to structural generation for objects and arrays.
-func exampleFromSchema(schema map[string]any, refs map[string]any, depth int) any {
+// maxRefHops bounds a chain of $refs that point at other $refs.
+const maxRefHops = 10
+
+// resolve follows a local $ref such as "#/components/schemas/Pet" through
+// the document, decoding JSON Pointer escapes (~0, ~1) and percent
+// encoding. Only local references are supported.
+func (p *parser) resolve(ref string) (map[string]any, bool) {
+	pointer, ok := strings.CutPrefix(ref, "#/")
+	if !ok {
+		return nil, false
+	}
+	var node any = p.root
+	for _, part := range strings.Split(pointer, "/") {
+		if decoded, err := url.PathUnescape(part); err == nil {
+			part = decoded
+		}
+		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
+		m, ok := node.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if node, ok = m[part]; !ok {
+			return nil, false
+		}
+	}
+	m, ok := node.(map[string]any)
+	return m, ok
+}
+
+// deref returns v as an object, following $ref chains (a $ref whose target
+// is itself a $ref). It reports false for non-objects and for references
+// that cannot be resolved.
+func (p *parser) deref(v any) (map[string]any, bool) {
+	m, ok := v.(map[string]any)
+	for hops := 0; ok; hops++ {
+		ref := str(m["$ref"])
+		if ref == "" {
+			return m, true
+		}
+		if hops >= maxRefHops {
+			return nil, false
+		}
+		m, ok = p.resolve(ref)
+	}
+	return nil, false
+}
+
+// schemaType returns the JSON Schema type of a schema. OpenAPI 3.1 allows a
+// list such as ["string", "null"]; the first non-null entry wins.
+func schemaType(schema map[string]any) string {
+	switch t := schema["type"].(type) {
+	case string:
+		return t
+	case []any:
+		found := ""
+		for _, item := range t {
+			s := str(item)
+			if s == "null" {
+				found = "null"
+				continue
+			}
+			if s != "" {
+				return s
+			}
+		}
+		return found
+	}
+	return ""
+}
+
+// example generates a representative request value from a JSON schema. It
+// prefers explicit example/const/default/enum values and falls back to
+// structural generation for objects and arrays. readOnly properties are left
+// out, since a server ignores or rejects them in requests.
+func (p *parser) example(schema map[string]any, depth int) any {
 	if schema == nil {
 		return nil
 	}
@@ -17,11 +91,11 @@ func exampleFromSchema(schema map[string]any, refs map[string]any, depth int) an
 		if depth >= maxRefDepth {
 			return nil
 		}
-		resolved, ok := resolveRef(ref, refs)
+		resolved, ok := p.resolve(ref)
 		if !ok {
 			return nil
 		}
-		return exampleFromSchema(resolved, refs, depth+1)
+		return p.example(resolved, depth+1)
 	}
 
 	for _, key := range []string{"example", "const", "default"} {
@@ -29,43 +103,43 @@ func exampleFromSchema(schema map[string]any, refs map[string]any, depth int) an
 			return v
 		}
 	}
+	if examples, ok := schema["examples"].([]any); ok && len(examples) > 0 && examples[0] != nil {
+		return examples[0]
+	}
 	if enum, ok := schema["enum"].([]any); ok && len(enum) > 0 {
 		return enum[0]
 	}
 
+	props, _ := schema["properties"].(map[string]any)
 	if allOf, ok := schema["allOf"].([]any); ok && len(allOf) > 0 {
-		if props := mergeAllOfProperties(allOf, refs, depth); len(props) > 0 {
-			return exampleFromSchema(map[string]any{"properties": props}, refs, depth)
+		merged := p.mergeAllOfProperties(allOf, depth)
+		for name, propSchema := range props {
+			merged[name] = propSchema
+		}
+		if len(merged) > 0 {
+			return p.objectExample(merged, depth)
 		}
 	}
 	for _, key := range []string{"oneOf", "anyOf"} {
 		if subs, ok := schema[key].([]any); ok && len(subs) > 0 {
 			if m, ok := subs[0].(map[string]any); ok {
-				return exampleFromSchema(m, refs, depth)
+				return p.example(m, depth)
 			}
 		}
 	}
 
-	if props, ok := schema["properties"].(map[string]any); ok && len(props) > 0 {
-		obj := map[string]any{}
-		for name, propSchema := range props {
-			if m, ok := propSchema.(map[string]any); ok {
-				if v := exampleFromSchema(m, refs, depth); v != nil {
-					obj[name] = v
-				}
-			}
-		}
-		return obj
+	if len(props) > 0 {
+		return p.objectExample(props, depth)
 	}
 
 	if items, ok := schema["items"].(map[string]any); ok {
-		if v := exampleFromSchema(items, refs, depth); v != nil {
+		if v := p.example(items, depth); v != nil {
 			return []any{v}
 		}
 		return []any{}
 	}
 
-	switch str(schema["type"]) {
+	switch schemaType(schema) {
 	case "object":
 		return map[string]any{}
 	case "array":
@@ -96,10 +170,29 @@ func exampleFromSchema(schema map[string]any, refs map[string]any, depth int) an
 	}
 }
 
+// objectExample builds an object from a property map, skipping readOnly
+// properties (also when the property is a $ref to a readOnly schema).
+func (p *parser) objectExample(props map[string]any, depth int) map[string]any {
+	obj := map[string]any{}
+	for name, propSchema := range props {
+		m, ok := propSchema.(map[string]any)
+		if !ok {
+			continue
+		}
+		if resolved, ok := p.deref(m); ok && resolved["readOnly"] == true {
+			continue
+		}
+		if v := p.example(m, depth); v != nil {
+			obj[name] = v
+		}
+	}
+	return obj
+}
+
 // mergeAllOfProperties merges the properties of every allOf member, resolving
 // $refs and nested allOf recursively, so the generated example contains the
 // fields of all members instead of only the last one.
-func mergeAllOfProperties(allOf []any, refs map[string]any, depth int) map[string]any {
+func (p *parser) mergeAllOfProperties(allOf []any, depth int) map[string]any {
 	props := map[string]any{}
 	for _, sub := range allOf {
 		m, ok := sub.(map[string]any)
@@ -110,12 +203,12 @@ func mergeAllOfProperties(allOf []any, refs map[string]any, depth int) map[strin
 			if depth >= maxRefDepth {
 				continue
 			}
-			if resolved, ok := resolveRef(ref, refs); ok {
+			if resolved, ok := p.resolve(ref); ok {
 				m = resolved
 			}
 		}
 		if nested, ok := m["allOf"].([]any); ok && len(nested) > 0 {
-			for name, propSchema := range mergeAllOfProperties(nested, refs, depth+1) {
+			for name, propSchema := range p.mergeAllOfProperties(nested, depth+1) {
 				props[name] = propSchema
 			}
 		}
@@ -126,20 +219,4 @@ func mergeAllOfProperties(allOf []any, refs map[string]any, depth int) map[strin
 		}
 	}
 	return props
-}
-
-// resolveRef resolves a $ref like "#/components/schemas/Pet" against refs.
-// Keys are indexed under their full path (e.g. "components/schemas/Pet") so
-// parameters and schemas sharing a name cannot collide; the last path segment
-// is used as a fallback for backwards compatibility.
-func resolveRef(ref string, refs map[string]any) (map[string]any, bool) {
-	if full, ok := refs[strings.TrimPrefix(ref, "#/")].(map[string]any); ok {
-		return full, true
-	}
-	name := ref
-	if i := strings.LastIndex(ref, "/"); i >= 0 {
-		name = ref[i+1:]
-	}
-	schema, ok := refs[name].(map[string]any)
-	return schema, ok
 }

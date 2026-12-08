@@ -133,3 +133,74 @@ func TestOpenAPIImporter_AppendsToExistingCollection(t *testing.T) {
 		t.Errorf("Created changed on import into existing collection: %v, want %v", c.Created, clockT1)
 	}
 }
+
+func TestOpenAPIImporter_ReimportPreservesEditedRequests(t *testing.T) {
+	importer := newOpenAPIImporter(t, fixedClock(clockT1))
+	if n, err := importer.Import(petstoreSpec, "petstore"); err != nil || n != 2 {
+		t.Fatalf("first Import() = %d, %v; want 2, nil", n, err)
+	}
+
+	// The user edits an imported request.
+	err := importer.collections.Modify("petstore", func(c *collection.Collection) error {
+		req, ok := c.Find("createPet")
+		if !ok {
+			t.Fatal("createPet not imported")
+		}
+		req.Body = `{"name":"edited"}`
+		req.Headers = map[string]string{"X-Mine": "1"}
+		c.Upsert(req)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The spec grows by one operation and is imported again.
+	spec := strings.Replace(petstoreSpec, "components:", `  /owners:
+    get:
+      operationId: listOwners
+components:`, 1)
+	res, err := importer.ImportDetailed(spec, "petstore")
+	if err != nil {
+		t.Fatalf("ImportDetailed() error = %v", err)
+	}
+	if res.Added != 1 || res.Skipped != 2 {
+		t.Errorf("result = %+v, want 1 added, 2 skipped", res)
+	}
+
+	c, _ := importer.collections.Get("petstore")
+	if len(c.Requests) != 3 {
+		t.Fatalf("requests = %d, want 3", len(c.Requests))
+	}
+	got, _ := c.Find("createPet")
+	if got.Body != `{"name":"edited"}` || got.Headers["X-Mine"] != "1" {
+		t.Errorf("edited request was overwritten by re-import: %+v", got)
+	}
+
+	// Import() reports only newly added endpoints.
+	if n, err := importer.Import(spec, "petstore"); err != nil || n != 0 {
+		t.Errorf("third Import() = %d, %v; want 0, nil", n, err)
+	}
+}
+
+func TestOpenAPIImporter_ReportsConversionWarnings(t *testing.T) {
+	importer := newOpenAPIImporter(t, fixedClock(clockT1))
+	spec := `
+openapi: 3.0.3
+info: {title: T}
+paths:
+  /ping:
+    get: {operationId: ping}
+`
+	res, err := importer.ImportDetailed(spec, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Added != 1 || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "{{baseUrl}}") {
+		t.Errorf("result = %+v, want a baseUrl warning", res)
+	}
+	c, _ := importer.collections.Get("t")
+	if got, _ := c.Find("ping"); got.URL != "{{baseUrl}}/ping" {
+		t.Errorf("URL = %q", got.URL)
+	}
+}
