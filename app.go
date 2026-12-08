@@ -158,9 +158,15 @@ func (a *App) ImportCurl(command string) (*curl.Request, error) {
 var errNoDialogs = errors.New("native dialogs are not available")
 
 // SaveResponseToFile asks where to save a response body and writes it there.
-// It returns the chosen path, or "" when the user cancelled.
-func (a *App) SaveResponseToFile(body, suggestedName string) (string, error) {
-	return a.saveToFile("Save response", suggestedFileName(suggestedName, "response.txt"), []byte(body))
+// body is the text of the response, or its base64 encoding when isBase64 is
+// set (binary bodies). It returns the chosen path, or "" when the user
+// cancelled.
+func (a *App) SaveResponseToFile(body string, isBase64 bool, suggestedName string) (string, error) {
+	data, err := responseFileBytes(body, isBase64)
+	if err != nil {
+		return "", err
+	}
+	return a.saveToFile("Save response", suggestedFileName(suggestedName, "response.txt"), data)
 }
 
 // ExportCollectionToFile asks where to save a collection as JSON and writes

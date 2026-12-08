@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,9 +126,24 @@ func TestSaveFilters(t *testing.T) {
 	}
 }
 
+func TestResponseFileBytes(t *testing.T) {
+	text, err := responseFileBytes("héllo", false)
+	if err != nil || string(text) != "héllo" {
+		t.Errorf("text = %q, %v", text, err)
+	}
+	// Bytes that are not valid UTF-8 survive the base64 round trip exactly.
+	bin, err := responseFileBytes("/wCA/w==", true)
+	if err != nil || !bytes.Equal(bin, []byte{0xff, 0x00, 0x80, 0xff}) {
+		t.Errorf("binary = %v, %v", bin, err)
+	}
+	if _, err := responseFileBytes("not base64!", true); err == nil {
+		t.Error("invalid base64 should be an error")
+	}
+}
+
 func TestDialogMethodsWithoutRuntime(t *testing.T) {
 	app := newTestApp(t)
-	if _, err := app.SaveResponseToFile("body", "r.json"); err == nil {
+	if _, err := app.SaveResponseToFile("body", false, "r.json"); err == nil {
 		t.Error("SaveResponseToFile without a runtime context should fail")
 	}
 	if _, err := app.OpenImportFile("collection"); err == nil {

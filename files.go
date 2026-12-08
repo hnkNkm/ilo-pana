@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
@@ -100,6 +101,19 @@ func writeUserFile(path string, data []byte) error {
 
 // suggestedFileName reduces a name supplied by the UI to a plain file name
 // for the dialog's default, falling back when nothing usable remains.
+// responseFileBytes is the content to save for a response body: the text as
+// is, or the decoded bytes when the body is passed as base64.
+func responseFileBytes(body string, isBase64 bool) ([]byte, error) {
+	if !isBase64 {
+		return []byte(body), nil
+	}
+	data, err := base64.StdEncoding.DecodeString(body)
+	if err != nil {
+		return nil, fmt.Errorf("the response body is not valid base64: %w", err)
+	}
+	return data, nil
+}
+
 func suggestedFileName(name, fallback string) string {
 	name = strings.ReplaceAll(name, `\`, "/")
 	name = filepath.Base(filepath.FromSlash(name))
