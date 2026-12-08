@@ -37,10 +37,15 @@ type Client struct {
 
 // New creates a new HTTP client with the specified configuration
 func New(cfg *config.Config) (*Client, error) {
+	transport, err := buildTransport(cfg.Transport)
+	if err != nil {
+		return nil, err
+	}
 	client := &Client{
 		httpClient: &http.Client{
 			Timeout:       cfg.Timeout,
-			CheckRedirect: checkRedirect,
+			Transport:     transport,
+			CheckRedirect: redirectPolicy(cfg.Transport),
 		},
 		config: cfg,
 	}
@@ -65,30 +70,17 @@ func New(cfg *config.Config) (*Client, error) {
 	return client, nil
 }
 
-// checkRedirect enforces the 10-hop limit and, when a hop leaves the host
-// the request started on, drops secret-bearing headers. net/http itself only
-// strips Authorization, WWW-Authenticate and Cookie on a host change, so
-// custom credentials such as X-Api-Key would otherwise be forwarded to the
-// redirect target.
-//
-// Headers are compared against the initial request: net/http rebuilds each
-// hop's headers from it, so a chain A -> B -> C is judged against A.
-func checkRedirect(req *http.Request, via []*http.Request) error {
-	if rec := recorderFrom(req); rec != nil && req.Response != nil {
-		prev := via[len(via)-1]
-		rec.addRedirect(Hop{Method: prev.Method, URL: prev.URL.String(), StatusCode: req.Response.StatusCode})
-	}
-	if len(via) >= maxRedirects {
-		return fmt.Errorf("stopped after %d redirects", maxRedirects)
-	}
-	if !sameHost(via[0].URL, req.URL) {
-		for name := range req.Header {
-			if sensitive.ShouldStripOnRedirect(name) {
-				req.Header.Del(name)
-			}
+// stripSecrets drops secret-bearing headers from a redirected request.
+// net/http itself only strips Authorization, WWW-Authenticate and Cookie on a
+// host change, so custom credentials such as X-Api-Key would otherwise be
+// forwarded to the redirect target. Headers are judged against the initial
+// request (see redirectPolicy): net/http rebuilds each hop's headers from it.
+func stripSecrets(h http.Header) {
+	for name := range h {
+		if sensitive.ShouldStripOnRedirect(name) {
+			h.Del(name)
 		}
 	}
-	return nil
 }
 
 // sameHost reports whether two URLs point at the same hostname and port.
@@ -112,6 +104,15 @@ func effectivePort(u *url.URL) string {
 		return "443"
 	}
 	return "80"
+}
+
+// Close releases the idle connections of the client's own transport. It is
+// only needed for clients with TLS/proxy/connection options, which do not
+// share http.DefaultTransport; calling it is always safe.
+func (c *Client) Close() {
+	if c.httpClient.Transport != http.DefaultTransport {
+		c.httpClient.CloseIdleConnections()
+	}
 }
 
 // prepareRequest builds the HTTP request and applies session headers.

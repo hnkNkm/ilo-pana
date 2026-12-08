@@ -69,6 +69,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	defer httpClient.Close()
 	httpClient.Stdout, httpClient.Stderr = stdout, stderr
 	if err := httpClient.Execute(); err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)

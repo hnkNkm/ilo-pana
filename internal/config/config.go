@@ -7,7 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -50,6 +52,22 @@ func (f BodyFormat) Valid() bool {
 // It is the single source for request.ValidMethods.
 var Methods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT"}
 
+// TransportOptions configures TLS, proxying, redirects and connection
+// handling. The zero value means: verify certificates with the system roots,
+// use the proxy from the environment, follow up to 10 redirects, default
+// dial timeout, HTTP/2 when the server offers it.
+type TransportOptions struct {
+	Insecure       bool          // skip TLS certificate verification (-k)
+	CACertFile     string        // PEM bundle replacing the system roots (--cacert)
+	ClientCertFile string        // client certificate for mutual TLS (--cert)
+	ClientKeyFile  string        // its private key; defaults to the cert file (--key)
+	ProxyURL       string        // explicit proxy; "" keeps the environment proxy (--proxy)
+	MaxRedirects   int           // redirect limit; 0 = default (10)
+	NoFollow       bool          // return the first redirect response as is
+	ConnectTimeout time.Duration // limit for establishing the TCP connection; 0 = default
+	HTTP1Only      bool          // never negotiate HTTP/2 (--http1.1)
+}
+
 // Config holds all configuration for an HTTP request
 type Config struct {
 	Method         string
@@ -66,6 +84,7 @@ type Config struct {
 	SessionNew     bool
 	SessionHeaders bool
 	FailStatus     bool
+	Transport      TransportOptions
 	Timing         bool   // print a timing breakdown
 	Silent         bool   // suppress diagnostics on stderr (-s)
 	Include        bool   // write the status line and response headers to stdout (-i)
@@ -137,6 +156,15 @@ type cliFlags struct {
 	failStatus     *bool
 	timing         *bool
 	silent         *bool
+	insecure       *bool
+	caCert         *string
+	clientCert     *string
+	clientKey      *string
+	proxy          *string
+	maxRedirs      *int
+	noFollow       *bool
+	connectTimeout *connectTimeout
+	http1          *bool
 	include        *bool
 	output         *string
 	raw            *bool
@@ -223,6 +251,10 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 		return nil, usageError(stderr, flags.fs, "invalid -timeout %s: must not be negative", *flags.timeout)
 	}
 
+	transport, err := flags.transportOptions()
+	if err != nil {
+		return nil, usageError(stderr, flags.fs, "%s", err)
+	}
 	if *flags.basicAuth != "" && *flags.bearer != "" {
 		return nil, usageError(stderr, flags.fs, "-u and --oauth2-bearer cannot be combined")
 	}
@@ -330,6 +362,7 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 		BodyFormat:     reqBody.Format,
 		FormFields:     expandedFields,
 		Timeout:        *flags.timeout,
+		Transport:      transport,
 		Verbose:        *flags.verbose,
 		Variables:      allVars,
 		SessionName:    *flags.sessionName,
@@ -342,6 +375,65 @@ func ParseWithStdin(args []string, stderr io.Writer, stdin io.Reader) (*Config, 
 		OutputFile:     *flags.output,
 		Raw:            *flags.raw,
 	}, nil
+}
+
+// connectTimeout is a flag.Value that accepts a Go duration ("5s") or a
+// plain number of seconds ("2.5"), like curl.
+type connectTimeout time.Duration
+
+func (c *connectTimeout) String() string { return time.Duration(*c).String() }
+
+func (c *connectTimeout) Set(value string) error {
+	if d, err := time.ParseDuration(value); err == nil {
+		*c = connectTimeout(d)
+		return nil
+	}
+	seconds, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return fmt.Errorf("invalid duration %q (use e.g. 5s or 2.5)", value)
+	}
+	*c = connectTimeout(time.Duration(seconds * float64(time.Second)))
+	return nil
+}
+
+// transportOptions validates and collects the TLS, proxy and redirect flags.
+func (f *cliFlags) transportOptions() (TransportOptions, error) {
+	opts := TransportOptions{
+		Insecure:       *f.insecure,
+		CACertFile:     *f.caCert,
+		ClientCertFile: *f.clientCert,
+		ClientKeyFile:  *f.clientKey,
+		ProxyURL:       *f.proxy,
+		NoFollow:       *f.noFollow,
+		ConnectTimeout: time.Duration(*f.connectTimeout),
+		HTTP1Only:      *f.http1,
+	}
+	if opts.ClientKeyFile != "" && opts.ClientCertFile == "" {
+		return opts, errors.New("--key requires --cert")
+	}
+	if opts.ConnectTimeout < 0 {
+		return opts, errors.New("invalid --connect-timeout: must not be negative")
+	}
+	switch n := *f.maxRedirs; {
+	case n < 0:
+		return opts, errors.New("invalid --max-redirs: must not be negative")
+	case n == 0:
+		opts.NoFollow = true
+	case n != 10:
+		opts.MaxRedirects = n
+	}
+	if opts.ProxyURL != "" {
+		u, err := url.Parse(opts.ProxyURL)
+		if err != nil || u.Host == "" {
+			return opts, fmt.Errorf("invalid --proxy %q: expected a URL such as http://host:3128", opts.ProxyURL)
+		}
+		switch u.Scheme {
+		case "http", "https", "socks5", "socks5h":
+		default:
+			return opts, fmt.Errorf("invalid --proxy %q: unsupported scheme %q (use http, https or socks5)", opts.ProxyURL, u.Scheme)
+		}
+	}
+	return opts, nil
 }
 
 // defaultContentType picks the Content-Type for a -d body without one:
@@ -396,6 +488,8 @@ func newFlags(output io.Writer) *cliFlags {
 	f := &cliFlags{
 		fs:             fs,
 		silent:         new(bool),
+		connectTimeout: new(connectTimeout),
+		maxRedirs:      new(int),
 		include:        new(bool),
 		output:         new(string),
 		method:         fs.String("X", "", "HTTP method: "+strings.Join(Methods, ", ")+" (default GET, or POST when -d is given)"),
@@ -418,6 +512,16 @@ func newFlags(output io.Writer) *cliFlags {
 	fs.Var(bodyFlag{&f.bodyParts, partJSON}, "json", "Send DATA (or @file) as the body with Content-Type and Accept application/json; implies POST")
 	fs.Var(bodyFlag{&f.bodyParts, partForm}, "F", "Multipart form field key=value or key=@path[;type=MIME][;filename=NAME]; repeatable; implies POST")
 	fs.Var(bodyFlag{&f.bodyParts, partURLEncode}, "data-urlencode", "URL-encoded form field name=content or name@file; repeatable; implies POST")
+	f.insecure = fs.Bool("k", false, "Skip TLS certificate verification (insecure)")
+	fs.BoolVar(f.insecure, "insecure", false, "Same as -k")
+	f.caCert = fs.String("cacert", "", "PEM file with the CA certificates to trust, instead of the system's")
+	f.clientCert = fs.String("cert", "", "Client certificate (PEM) for mutual TLS")
+	f.clientKey = fs.String("key", "", "Private key (PEM) for --cert (default: the --cert file)")
+	f.proxy = fs.String("proxy", "", "Proxy URL (http, https or socks5); default: the HTTP(S)_PROXY environment")
+	fs.IntVar(f.maxRedirs, "max-redirs", 10, "Maximum number of redirects to follow; 0 follows none")
+	f.noFollow = fs.Bool("no-follow", false, "Do not follow redirects (same as --max-redirs 0)")
+	fs.Var(f.connectTimeout, "connect-timeout", "Limit for establishing the connection, e.g. 5s (a bare number is seconds)")
+	f.http1 = fs.Bool("http1.1", false, "Use HTTP/1.1 only, never HTTP/2")
 	fs.BoolVar(f.silent, "s", false, "Silent: no request/response details, warnings or timing on stderr (errors are still shown)")
 	fs.BoolVar(f.silent, "silent", false, "Same as -s")
 	fs.BoolVar(f.include, "i", false, "Include the status line and response headers in stdout, before the body")

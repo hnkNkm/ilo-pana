@@ -458,3 +458,52 @@ func TestParseWith_SilentSuppressesWarnings(t *testing.T) {
 		t.Errorf("without -s the warnings must appear: %q", stderr)
 	}
 }
+
+func TestParseWith_TransportOptions(t *testing.T) {
+	cfg, _ := parseOK(t, "-k", "--cacert", "ca.pem", "--cert", "c.pem", "--key", "c.key", "--proxy", "http://proxy.test:3128",
+		"--max-redirs", "3", "--connect-timeout", "2s", "--http1.1", "https://x.test")
+	want := TransportOptions{
+		Insecure: true, CACertFile: "ca.pem", ClientCertFile: "c.pem", ClientKeyFile: "c.key",
+		ProxyURL: "http://proxy.test:3128", MaxRedirects: 3, ConnectTimeout: 2 * time.Second, HTTP1Only: true,
+	}
+	if cfg.Transport != want {
+		t.Errorf("Transport = %+v, want %+v", cfg.Transport, want)
+	}
+
+	// Defaults: the zero value.
+	cfg, _ = parseOK(t, "https://x.test")
+	if cfg.Transport != (TransportOptions{}) {
+		t.Errorf("default Transport = %+v, want the zero value", cfg.Transport)
+	}
+
+	// --insecure long form, a bare number of seconds, redirect aliases.
+	cfg, _ = parseOK(t, "--insecure", "--connect-timeout", "1.5", "--no-follow", "https://x.test")
+	if !cfg.Transport.Insecure || cfg.Transport.ConnectTimeout != 1500*time.Millisecond || !cfg.Transport.NoFollow {
+		t.Errorf("Transport = %+v", cfg.Transport)
+	}
+	cfg, _ = parseOK(t, "--max-redirs", "0", "https://x.test")
+	if !cfg.Transport.NoFollow {
+		t.Errorf("--max-redirs 0 should not follow redirects: %+v", cfg.Transport)
+	}
+	cfg, _ = parseOK(t, "--max-redirs", "10", "https://x.test")
+	if cfg.Transport.NoFollow || cfg.Transport.MaxRedirects != 0 {
+		t.Errorf("--max-redirs 10 is the default: %+v", cfg.Transport)
+	}
+}
+
+func TestParseWith_InvalidTransportOptionsAreUsageErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"--max-redirs", "-1"},
+		{"--key", "k.pem"},
+		{"--proxy", "ftp://proxy.test"},
+		{"--proxy", "not a url"},
+		{"--connect-timeout", "-2s"},
+		{"--connect-timeout", "soon"},
+	} {
+		var stderr strings.Builder
+		_, err := ParseWith(append(args, "https://x.test"), &stderr)
+		if !errors.Is(err, ErrUsage) {
+			t.Errorf("%v: err = %v, want ErrUsage", args, err)
+		}
+	}
+}

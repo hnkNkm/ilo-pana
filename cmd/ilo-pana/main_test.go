@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -228,5 +229,53 @@ func TestRun_BodyOptionsReachTheServer(t *testing.T) {
 	// conflicting body flags: usage error, exit 2
 	if code, _, stderr := runCLI("-env-file", env, "-d", "a=1", "-F", "k=v", srv.URL); code != 2 || !strings.Contains(stderr, "conflicting body options") {
 		t.Errorf("conflict: exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestRun_TLSOptions(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("secure")) }))
+	defer srv.Close()
+	env := emptyEnvFile(t)
+
+	if code, _, _ := runCLI("-s", "-env-file", env, srv.URL); code != 3 {
+		t.Errorf("untrusted certificate: exit %d, want 3", code)
+	}
+	if code, stdout, _ := runCLI("-s", "-env-file", env, "-k", srv.URL); code != 0 || stdout != "secure" {
+		t.Errorf("-k: exit %d, stdout %q", code, stdout)
+	}
+
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	if err := os.WriteFile(ca, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, _ := runCLI("-s", "-env-file", env, "--cacert", ca, srv.URL); code != 0 || stdout != "secure" {
+		t.Errorf("--cacert: exit %d, stdout %q", code, stdout)
+	}
+	if code, _, stderr := runCLI("-env-file", env, "--cacert", filepath.Join(t.TempDir(), "nope.pem"), srv.URL); code != 1 || !strings.Contains(stderr, "CA certificate") {
+		t.Errorf("missing --cacert file: exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestRun_RedirectOptions(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/end", http.StatusFound)
+			return
+		}
+		w.Write([]byte("end"))
+	}))
+	defer srv.Close()
+	env := emptyEnvFile(t)
+
+	if code, stdout, _ := runCLI("-s", "-env-file", env, srv.URL+"/start"); code != 0 || stdout != "end" {
+		t.Errorf("default follows: exit %d, stdout %q", code, stdout)
+	}
+	code, stdout, stderr := runCLI("-env-file", env, "--no-follow", srv.URL+"/start")
+	if code != 0 || !strings.Contains(stdout, `href="/end"`) || !strings.Contains(stderr, "← HTTP/1.1 302 Found") || !strings.Contains(stderr, "← Location: /end") {
+		t.Errorf("--no-follow: exit %d, stdout %q, stderr:\n%s", code, stdout, stderr)
+	}
+	if code, _, _ := runCLI("-s", "-env-file", env, "--max-redirs", "0", srv.URL+"/start"); code != 0 {
+		t.Errorf("--max-redirs 0: exit %d", code)
 	}
 }

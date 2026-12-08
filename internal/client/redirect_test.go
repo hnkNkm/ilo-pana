@@ -157,8 +157,8 @@ func TestRedirect_StopsAfterTenHops(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") {
 		t.Fatalf("ExecuteForGUI() error = %v, want redirect limit error", err)
 	}
-	if hops != 10 {
-		t.Errorf("server saw %d requests, want 10", hops)
+	if hops != 11 {
+		t.Errorf("server saw %d requests, want 11 (the original plus 10 followed redirects)", hops)
 	}
 }
 
