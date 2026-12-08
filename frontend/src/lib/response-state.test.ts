@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyError, displayBody, downloadInfo, mediaType, EMPTY_BODY_PLACEHOLDER, NO_RESULT, responseResult } from './response-state';
+import { applyError, CANCELLED_RESULT, displayBody, downloadInfo, mediaType, EMPTY_BODY_PLACEHOLDER, NO_RESULT, responseResult } from './response-state';
 
 const data = { statusCode: 204, elapsedMs: 12, body: '', headers: { 'Content-Type': 'text/plain', 'X-A': '1' } };
 
@@ -26,6 +26,13 @@ describe('applyError', () => {
 		expect(applyError({ kind: 'error', message: 'x' }, '')).toBe(NO_RESULT);
 		const resp = responseResult(data, []);
 		expect(applyError(resp, '')).toBe(resp);
+	});
+});
+
+describe('cancelled state', () => {
+	it('is neutral: a later empty error message keeps it, a real error replaces it', () => {
+		expect(applyError(CANCELLED_RESULT, '')).toBe(CANCELLED_RESULT);
+		expect(applyError(CANCELLED_RESULT, 'boom')).toEqual({ kind: 'error', message: 'boom' });
 	});
 });
 

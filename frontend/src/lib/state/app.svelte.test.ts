@@ -6,6 +6,7 @@ vi.mock('./confirm.svelte', () => ({ confirm: { ask: vi.fn() } }));
 
 vi.mock('../app-client', () => ({
 	sendRequest: vi.fn(),
+	cancelRequest: vi.fn(),
 	evaluateAssertions: vi.fn(),
 	generateCurl: vi.fn(),
 	newAssertionRule: (p: object) => ({ ...p }),
@@ -265,6 +266,79 @@ describe('destructive actions', () => {
 		await app.copyAsCurl();
 		expect(notify.error).toHaveBeenCalledWith('nope');
 		expect(app.lastResult.kind).toBe('response');
+	});
+});
+
+describe('cancellation', () => {
+	it('Cancel leaves the loading state at once, shows a neutral result and records "cancelled"', async () => {
+		let requestId = '';
+		sendRequest.mockImplementation((input) => {
+			requestId = input.requestId ?? '';
+			return new Promise(() => {}); // the backend never answers
+		});
+		vi.mocked(client.cancelRequest).mockResolvedValue(true);
+		req.sessionNew = true;
+
+		const sending = app.send();
+		expect(app.isLoading).toBe(true);
+		app.cancel();
+		await sending;
+
+		expect(app.isLoading).toBe(false);
+		expect(app.lastResult).toEqual({ kind: 'cancelled' });
+		expect(app.history[0].outcome?.status).toBe('cancelled');
+		expect(requestId).not.toBe('');
+		expect(client.cancelRequest).toHaveBeenCalledWith(requestId);
+		expect(req.sessionNew).toBe(false);
+		expect(notify.error).not.toHaveBeenCalled();
+	});
+
+	it('a response that arrives after Cancel is ignored', async () => {
+		let answer!: () => void;
+		sendRequest.mockImplementation(() => new Promise((res) => (answer = () => res(response()))));
+		vi.mocked(client.cancelRequest).mockResolvedValue(true);
+		const sending = app.send();
+		app.cancel();
+		await sending;
+		answer();
+		await Promise.resolve();
+		expect(app.lastResult).toEqual({ kind: 'cancelled' });
+	});
+
+	it('the backend reporting "request cancelled" is not an error', async () => {
+		sendRequest.mockRejectedValueOnce(new Error('request cancelled'));
+		await app.send();
+		expect(app.lastResult).toEqual({ kind: 'cancelled' });
+		expect(app.history[0].outcome?.status).toBe('cancelled');
+	});
+
+	it('Cancel does nothing while idle, and can send again afterwards', async () => {
+		app.cancel();
+		expect(client.cancelRequest).not.toHaveBeenCalled();
+
+		sendRequest.mockImplementationOnce(() => new Promise(() => {}));
+		vi.mocked(client.cancelRequest).mockResolvedValue(true);
+		const first = app.send();
+		app.cancel();
+		await first;
+		sendRequest.mockResolvedValueOnce(response());
+		await app.send();
+		expect(app.lastResult.kind).toBe('response');
+	});
+
+	it('retries the backend cancel once when it raced ahead of the request registration', async () => {
+		vi.useFakeTimers();
+		try {
+			sendRequest.mockImplementationOnce(() => new Promise(() => {}));
+			vi.mocked(client.cancelRequest).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+			const sending = app.send();
+			app.cancel();
+			await sending;
+			await vi.advanceTimersByTimeAsync(150);
+			expect(client.cancelRequest).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

@@ -3,9 +3,9 @@
 
 import { draftFromUnknown, maskSensitiveHeaders, type RequestDraft } from './request-draft';
 
-/** How a recorded request ended: the HTTP status code, or 'error' when no response arrived. */
+/** How a recorded request ended: the HTTP status code, 'error' when no response arrived, or 'cancelled'. */
 export interface HistoryOutcome {
-	status: number | 'error';
+	status: number | 'error' | 'cancelled';
 	elapsedMs: number;
 }
 
@@ -21,7 +21,7 @@ export const HISTORY_MAX = 10;
 function parseOutcome(raw: unknown): HistoryOutcome | undefined {
 	if (typeof raw !== 'object' || raw === null) return undefined;
 	const o = raw as Record<string, unknown>;
-	const status = o.status === 'error' || typeof o.status === 'number' ? o.status : undefined;
+	const status = o.status === 'error' || o.status === 'cancelled' || typeof o.status === 'number' ? o.status : undefined;
 	if (status === undefined || typeof o.elapsedMs !== 'number') return undefined;
 	return { status, elapsedMs: o.elapsedMs };
 }

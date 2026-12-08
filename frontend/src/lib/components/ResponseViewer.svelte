@@ -59,6 +59,13 @@
 		<Alert variant="destructive">
 			<AlertDescription>{result.message}</AlertDescription>
 		</Alert>
+	{:else if result.kind === 'cancelled'}
+		<div class="flex flex-1 items-center justify-center rounded-md border-2 border-dashed">
+			<div class="text-center">
+				<p class="font-medium">Cancelled</p>
+				<p class="mt-1 text-sm text-muted-foreground">The request was cancelled before a response arrived.</p>
+			</div>
+		</div>
 	{:else if resp}
 		<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
 			<span class={`rounded px-2 py-0.5 text-xs ${resp.statusCode ? getStatusColor(resp.statusCode) : 'bg-muted text-muted-foreground'}`}>

@@ -27,9 +27,12 @@ export type LastResult =
 			contentType: string;
 			assertionResults: AssertionResult[];
 	  }
-	| { kind: 'error'; message: string };
+	| { kind: 'error'; message: string }
+	/** The user cancelled the request: a neutral state, not an error. */
+	| { kind: 'cancelled' };
 
 export const NO_RESULT: LastResult = { kind: 'none' };
+export const CANCELLED_RESULT: LastResult = { kind: 'cancelled' };
 
 /** The media type of the Content-Type header (case-insensitive name, parameters dropped). */
 export function mediaType(headers: Record<string, string> | undefined): string {

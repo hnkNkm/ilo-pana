@@ -43,6 +43,13 @@
 		// While a dialog is open, shortcuts must not act on the editor behind it.
 		const modalOpen = ui.saveDialogOpen || ui.environmentDialogOpen || ui.shortcutsOpen || confirm.pending !== null;
 		if (modalOpen) return;
+		if (shortcut === 'cancel') {
+			// Esc only belongs to the app while a request is running.
+			if (!app.isLoading) return;
+			e.preventDefault();
+			app.cancel();
+			return;
+		}
 		e.preventDefault();
 		switch (shortcut) {
 			case 'send':

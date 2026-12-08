@@ -33,6 +33,12 @@ describe('matchShortcut', () => {
 		expect(matchShortcut(key('?', { ctrlKey: true }))).toBeNull();
 	});
 
+	it('Escape cancels, but not as part of a chord', () => {
+		expect(matchShortcut(key('Escape', { typing: true }))).toBe('cancel');
+		expect(matchShortcut(key('Escape', { metaKey: true }))).toBeNull();
+		expect(matchShortcut(key('Escape', { shiftKey: true }))).toBeNull();
+	});
+
 	it('ignores keys during IME composition', () => {
 		expect(matchShortcut(key('Enter', { metaKey: true, isComposing: true }))).toBeNull();
 	});
@@ -55,7 +61,7 @@ describe('labels and platform', () => {
 	it('shows platform-specific labels', () => {
 		expect(shortcutLabel('send', true)).toBe('⌘⏎');
 		expect(shortcutLabel('send', false)).toBe('Ctrl+Enter');
-		expect(SHORTCUTS.map((s) => s.id)).toEqual(['send', 'sendFromUrl', 'save', 'focusUrl', 'help']);
+		expect(SHORTCUTS.map((s) => s.id)).toEqual(['send', 'sendFromUrl', 'cancel', 'save', 'focusUrl', 'help']);
 	});
 
 	it('detects macOS', () => {

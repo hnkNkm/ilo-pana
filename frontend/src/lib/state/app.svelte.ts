@@ -3,6 +3,7 @@
 // actions that coordinate them with the request editor state.
 
 import {
+	cancelRequest,
 	deleteCollection,
 	deleteRequest,
 	evaluateAssertions,
@@ -17,7 +18,7 @@ import {
 	type Collection,
 	type SavedRequest,
 } from '../app-client';
-import { extractErrorMessage } from '../format';
+import { extractErrorMessage, isCancelledError } from '../format';
 import {
 	addHistoryEntry,
 	clearHistory,
@@ -36,10 +37,12 @@ import { collectionNameFromJson, wouldOverwriteRequest, wouldReplaceCollection }
 import { notify } from '../notify';
 import { fromSavedRequest, type RequestDraft } from '../request-draft';
 import { draftHasBody } from '../request-rules';
-import { applyError, NO_RESULT, responseResult, type LastResult } from '../response-state';
+import { applyError, CANCELLED_RESULT, NO_RESULT, responseResult, type LastResult } from '../response-state';
 import { confirm } from './confirm.svelte';
 import { request, type RequestState } from './request.svelte';
 import { ui } from './ui.svelte';
+
+const CANCELLED = Symbol('cancelled');
 
 const storage = typeof localStorage === 'undefined' ? null : localStorage;
 
@@ -65,45 +68,91 @@ export class AppState {
 
 	// ---- Sending -------------------------------------------------------------
 
+	/** Id of the request in flight (the backend can cancel it by this id). */
+	private activeRequestId: string | null = null;
+	private signalCancel: (() => void) | null = null;
+
 	async send() {
 		const req = this.req;
 		if (this.isLoading || !req.url.trim() || req.blockedReason) return;
 		// Capture everything now: the user may keep editing while the request runs.
 		const draft = req.snapshot();
-		const input = req.toRequestInput();
+		const requestId = crypto.randomUUID();
+		const input = { ...req.toRequestInput(), requestId };
 		const rules = req.assertionRules.map((r) => newAssertionRule(r));
 		const startedAt = performance.now();
+		const elapsed = () => Math.round(performance.now() - startedAt);
 		let outcome: HistoryOutcome = { status: 'error', elapsedMs: 0 };
+		const cancelled = new Promise<typeof CANCELLED>((resolve) => {
+			this.signalCancel = () => resolve(CANCELLED);
+		});
+		this.activeRequestId = requestId;
 		this.isLoading = true;
 		this.setError('');
 
 		try {
-			const result = await sendRequest(input);
-			outcome = { status: result.statusCode, elapsedMs: result.elapsedMs };
+			const sent = sendRequest(input);
+			const result = await Promise.race([sent, cancelled]);
+			if (result === CANCELLED) {
+				// Do not wait for the backend to wind down; ignore how it ends.
+				sent.catch(() => {});
+				outcome = { status: 'cancelled', elapsedMs: elapsed() };
+				this.lastResult = CANCELLED_RESULT;
+			} else {
+				outcome = { status: result.statusCode, elapsedMs: result.elapsedMs };
 
-			// Run configured assertions against the response
-			req.assertionError = '';
-			let results: AssertionResult[] = [];
-			if (rules.length) {
-				try {
-					results = await evaluateAssertions(result, rules);
-				} catch (e) {
-					results = [];
-					req.assertionError = extractErrorMessage(e);
+				// Run configured assertions against the response
+				req.assertionError = '';
+				let results: AssertionResult[] = [];
+				if (rules.length) {
+					try {
+						results = await evaluateAssertions(result, rules);
+					} catch (e) {
+						results = [];
+						req.assertionError = extractErrorMessage(e);
+					}
 				}
+				this.lastResult = responseResult(result, results);
 			}
-			this.lastResult = responseResult(result, results);
 		} catch (err) {
-			outcome = { status: 'error', elapsedMs: Math.round(performance.now() - startedAt) };
-			this.setError(extractErrorMessage(err));
+			if (isCancelledError(err)) {
+				outcome = { status: 'cancelled', elapsedMs: elapsed() };
+				this.lastResult = CANCELLED_RESULT;
+			} else {
+				outcome = { status: 'error', elapsedMs: elapsed() };
+				this.setError(extractErrorMessage(err));
+			}
 		} finally {
 			// "New session" resets the stored session, so it applies to one send only.
 			req.sessionNew = false;
 			this.isLoading = false;
+			this.activeRequestId = null;
+			this.signalCancel = null;
 		}
 		this.recordHistory(draft, outcome);
 		// The request is now in history, so edits made before Send are not at risk.
 		req.markClean(draft);
+	}
+
+	/** Aborts the request in flight; the UI leaves the loading state at once. */
+	cancel() {
+		const id = this.activeRequestId;
+		const signal = this.signalCancel;
+		if (!this.isLoading || id === null || signal === null) return;
+		this.signalCancel = null;
+		signal();
+		// The backend registers the request just after Send; retry once if the
+		// cancel raced ahead of it.
+		void (async () => {
+			try {
+				if (!(await cancelRequest(id))) {
+					await new Promise((resolve) => setTimeout(resolve, 100));
+					await cancelRequest(id);
+				}
+			} catch {
+				// the UI already left the loading state; nothing else to do
+			}
+		})();
 	}
 
 	async copyAsCurl() {

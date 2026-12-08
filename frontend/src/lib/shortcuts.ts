@@ -1,7 +1,7 @@
 // Keyboard shortcut rules. Pure: components pass in a plain description of the
 // key event and act on the returned id.
 
-export type ShortcutId = 'send' | 'save' | 'focusUrl' | 'help';
+export type ShortcutId = 'send' | 'save' | 'focusUrl' | 'help' | 'cancel';
 
 export interface KeyInfo {
 	key: string;
@@ -26,6 +26,7 @@ export interface ShortcutInfo {
 export const SHORTCUTS: readonly ShortcutInfo[] = [
 	{ id: 'send', description: 'Send the request', mac: '⌘⏎', other: 'Ctrl+Enter' },
 	{ id: 'sendFromUrl', description: 'Send the request (from the URL field)', mac: '⏎', other: 'Enter' },
+	{ id: 'cancel', description: 'Cancel the request in flight', mac: 'Esc', other: 'Esc' },
 	{ id: 'save', description: 'Save the request to a collection', mac: '⌘S', other: 'Ctrl+S' },
 	{ id: 'focusUrl', description: 'Focus the URL field', mac: '⌘L', other: 'Ctrl+L' },
 	{ id: 'help', description: 'Show keyboard shortcuts', mac: '? or ⌘/', other: '? or Ctrl+/' },
@@ -59,6 +60,7 @@ export function isTypingTarget(target: { tagName?: string; type?: string; isCont
  */
 export function matchShortcut(e: KeyInfo): ShortcutId | null {
 	if (e.isComposing) return null;
+	if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) return 'cancel';
 	const mod = e.metaKey || e.ctrlKey;
 	const key = e.key.toLowerCase();
 	if (mod && !e.altKey) {

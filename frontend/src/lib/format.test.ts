@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { btoaUtf8, escapeHtml, extractErrorMessage, formatBytes, formatJson, utf8ByteLength, getStatusColor, methodColorClass } from './format';
+import { isCancelledError, btoaUtf8, escapeHtml, extractErrorMessage, formatBytes, formatJson, utf8ByteLength, getStatusColor, methodColorClass } from './format';
 
 describe('escapeHtml', () => {
 	it('escapes &, < and >', () => {
@@ -61,6 +61,16 @@ describe('formatJson output is safe for {@html}', () => {
 
 	it('escapes ampersands so entities in the response are shown literally', () => {
 		expect(formatJson('{"a": "&lt;b&gt;"}')).toContain('&amp;lt;b&amp;gt;');
+	});
+});
+
+describe('isCancelledError', () => {
+	it('recognises the backend cancellation message in any error shape', () => {
+		expect(isCancelledError('request cancelled')).toBe(true);
+		expect(isCancelledError(new Error('request cancelled'))).toBe(true);
+		expect(isCancelledError({ message: ' request cancelled ' })).toBe(true);
+		expect(isCancelledError('request failed: context deadline exceeded')).toBe(false);
+		expect(isCancelledError('request cancelled by peer')).toBe(false);
 	});
 });
 

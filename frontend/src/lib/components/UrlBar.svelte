@@ -53,16 +53,19 @@
 			<option value={u}></option>
 		{/each}
 	</datalist>
-	<Button onclick={() => app.send()} disabled={app.isLoading || !request.url || !!request.blockedReason} class="min-w-28">
-		{#if app.isLoading}
+	{#if app.isLoading}
+		<Button variant="outline" onclick={() => app.cancel()} class="min-w-28" title="Cancel the request (Esc)">
 			<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
-			Sending…
-		{:else}
+			Cancel
+			<kbd class="ml-2 rounded bg-muted px-1 font-sans text-[10px] font-medium">Esc</kbd>
+		</Button>
+	{:else}
+		<Button onclick={() => app.send()} disabled={!request.url || !!request.blockedReason} class="min-w-28">
 			<Send class="mr-2 h-4 w-4" />
 			Send
 			<kbd class="ml-2 rounded bg-primary-foreground/20 px-1 font-sans text-[10px] font-medium">{shortcutLabel('send', ui.isMac)}</kbd>
-		{/if}
-	</Button>
+		</Button>
+	{/if}
 	<Button variant="outline" onclick={() => app.copyAsCurl()} disabled={!request.url} title="Copy the current request as a curl command">
 		<Copy class="mr-2 h-4 w-4" />
 		cURL

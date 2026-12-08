@@ -3,6 +3,7 @@
 // only deal with plain data. Regenerating the bindings touches this file alone.
 
 import {
+	CancelRequest,
 	DeleteCollection,
 	DeleteEnvironment,
 	DeleteRequest,
@@ -49,6 +50,8 @@ export interface SendRequestInput {
 	sessionNew: boolean;
 	variables: Record<string, string>;
 	environment: string;
+	/** Identifies the request so it can be cancelled with cancelRequest. */
+	requestId?: string;
 }
 
 type FormFieldInput = SendRequestInput['formFields'][number];
@@ -87,11 +90,17 @@ export function toRequestParams(input: SendRequestInput): service.RequestParams 
 		sessionNew: input.sessionNew,
 		variables: input.variables,
 		environment: input.environment,
+		requestId: input.requestId ?? '',
 	});
 }
 
 export async function sendRequest(input: SendRequestInput): Promise<ResponseData> {
 	return ExecuteRequest(toRequestParams(input));
+}
+
+/** Aborts the in-flight request started with this id; false when none was running. */
+export async function cancelRequest(requestId: string): Promise<boolean> {
+	return CancelRequest(requestId);
 }
 
 export async function evaluateAssertions(result: ResponseData, rules: AssertionRule[]): Promise<AssertionResult[]> {

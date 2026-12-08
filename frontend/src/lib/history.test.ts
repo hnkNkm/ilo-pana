@@ -72,9 +72,10 @@ describe('loadHistory', () => {
 			{ ...draft({ url: 'https://a.example' }), timestamp: 1, outcome: { status: 404, elapsedMs: 12 } },
 			{ ...draft({ url: 'https://b.example' }), timestamp: 2, outcome: { status: 'error', elapsedMs: 5 } },
 			{ ...draft({ url: 'https://c.example' }), timestamp: 3, outcome: { status: 'boom' } },
+			{ ...draft({ url: 'https://d.example' }), timestamp: 4, outcome: { status: 'cancelled', elapsedMs: 9 } },
 		];
 		const loaded = loadHistory(createStorage({ [HISTORY_KEY]: JSON.stringify(stored) }));
-		expect(loaded.map((e) => e.outcome)).toEqual([{ status: 404, elapsedMs: 12 }, { status: 'error', elapsedMs: 5 }, undefined]);
+		expect(loaded.map((e) => e.outcome)).toEqual([{ status: 404, elapsedMs: 12 }, { status: 'error', elapsedMs: 5 }, undefined, { status: 'cancelled', elapsedMs: 9 }]);
 	});
 
 	it('drops entries that are not objects', () => {

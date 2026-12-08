@@ -14,7 +14,9 @@
 			<span class="flex items-center gap-2">
 				<span class={`text-[11px] font-bold ${methodColorClass(entry.method)}`}>{entry.method}</span>
 				{#if entry.outcome}
-					{#if entry.outcome.status === 'error'}
+					{#if entry.outcome.status === 'cancelled'}
+						<span class="rounded bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground" title="Cancelled before a response arrived">cancelled</span>
+					{:else if entry.outcome.status === 'error'}
 						<span class="rounded bg-destructive px-1.5 text-[11px] font-semibold text-destructive-foreground" title="No response received">error</span>
 					{:else}
 						<span class={`rounded px-1.5 text-[11px] ${getStatusColor(entry.outcome.status)}`}>{entry.outcome.status}</span>

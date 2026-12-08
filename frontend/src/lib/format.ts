@@ -74,6 +74,14 @@ export function extractErrorMessage(err: unknown): string {
 	return 'An unknown error occurred';
 }
 
+/** The message the backend uses when a request was aborted with CancelRequest. */
+export const REQUEST_CANCELLED_MESSAGE = 'request cancelled';
+
+/** True when an error from the backend means "the user cancelled this request". */
+export function isCancelledError(err: unknown): boolean {
+	return extractErrorMessage(err).trim() === REQUEST_CANCELLED_MESSAGE;
+}
+
 /** Base64-encodes a UTF-8 string (for Basic auth). */
 export function btoaUtf8(s: string): string {
 	let binary = '';
