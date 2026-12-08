@@ -63,7 +63,7 @@ func readImportFile(path string, kind importKind) (*ImportedFile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot open %s: %w", filepath.Base(path), err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read-only: a close error cannot matter
 
 	info, err := f.Stat()
 	if err != nil {

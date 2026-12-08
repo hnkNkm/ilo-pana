@@ -54,9 +54,16 @@ func TestConfirmClear(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.input != "" {
 				oldStdin := os.Stdin
-				r, w, _ := os.Pipe()
-				w.WriteString(tt.input)
-				w.Close()
+				r, w, err := os.Pipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.WriteString(tt.input); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
 				os.Stdin = r
 				defer func() { os.Stdin = oldStdin }()
 			}
@@ -68,7 +75,9 @@ func TestConfirmClear(t *testing.T) {
 
 			got := confirmClear("test-session", tt.force)
 
-			wOut.Close()
+			if err := wOut.Close(); err != nil {
+				t.Fatal(err)
+			}
 			os.Stdout = oldStdout
 
 			// Drain prompt output

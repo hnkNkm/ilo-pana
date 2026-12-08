@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"ilo-pana/cmd/ilo-pana/commands"
 	"ilo-pana/internal/assertion"
@@ -53,7 +54,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			// The message and usage text were already printed.
 			return 2
 		}
-		fmt.Fprintf(stderr, "Error: %v\n\n", err)
+		say(stderr, "Error: %v\n\n", err)
 		config.Usage(stderr)
 		return 1
 	}
@@ -63,14 +64,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if cfg.ShowVersion {
-		fmt.Fprintf(stdout, "ilo-pana %s (commit %s, built %s)\n", version, commit, date)
+		say(stdout, "ilo-pana %s (commit %s, built %s)\n", version, commit, date)
 		return 0
 	}
 
 	// Create and execute the HTTP client
 	httpClient, err := client.New(cfg)
 	if err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
+		say(stderr, "Error: %v\n", err)
 		return 1
 	}
 
@@ -88,27 +89,33 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		captures.report(stderr)
 	}
 	if execErr != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", execErr)
+		say(stderr, "Error: %v\n", execErr)
 		return client.ExitCode(execErr)
 	}
 	// A capture that found nothing breaks the chain: stop the script here.
 	if captures != nil {
 		if err := captures.err(); err != nil {
-			fmt.Fprintf(stderr, "Error: %v\n", err)
+			say(stderr, "Error: %v\n", err)
 			return client.ExitGeneral
 		}
 	}
 	return 0
 }
 
+// say writes formatted output. Output to the user's terminal or pipe is best
+// effort: if it is gone there is nobody to tell.
+func say(w io.Writer, format string, args ...any) {
+	_, _ = fmt.Fprintf(w, format, args...)
+}
+
 // printAssertKinds lists the --assert kinds with their syntax.
 func printAssertKinds(w io.Writer) {
-	fmt.Fprintln(w, "Assertion kinds for --assert KIND:TARGET[=EXPECTED]:")
-	fmt.Fprintln(w)
+	var b strings.Builder
+	b.WriteString("Assertion kinds for --assert KIND:TARGET[=EXPECTED]:\n\n")
 	for _, k := range assertion.Kinds() {
-		fmt.Fprintf(w, "  %s\n      %s\n", k.Syntax(), k.Description)
+		fmt.Fprintf(&b, "  %s\n      %s\n", k.Syntax(), k.Description)
 	}
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Use '\\=' for a literal '=' inside TARGET of kinds that take an EXPECTED value.")
-	fmt.Fprintln(w, "JSON paths: a.b, a[0], a[-1], a[*], [\"quoted.key\"].")
+	b.WriteString("\nUse '\\=' for a literal '=' inside TARGET of kinds that take an EXPECTED value.\n")
+	b.WriteString("JSON paths: a.b, a[0], a[-1], a[*], [\"quoted.key\"].\n")
+	_, _ = io.WriteString(w, b.String())
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"ilo-pana/internal/session"
 )
@@ -49,9 +50,20 @@ func sessionHelp() {
 	fmt.Println("Options must come before the session name.")
 }
 
+// parseOrExit parses args; on a flag error (already reported by the flag
+// package) it exits with the usage status 2, as flag.ExitOnError does.
+func parseOrExit(fs *flag.FlagSet, args []string) {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
+		os.Exit(2)
+	}
+}
+
 func sessionList(args []string) {
-	fs := flag.NewFlagSet("session list", flag.ExitOnError)
-	fs.Parse(args)
+	fs := flag.NewFlagSet("session list", flag.ContinueOnError)
+	parseOrExit(fs, args)
 
 	if err := listSessions(os.Stdout, session.NewFileStorage("")); err != nil {
 		fmt.Fprintf(os.Stderr, "Error listing sessions: %v\n", err)
@@ -67,31 +79,32 @@ func listSessions(w io.Writer, storage *session.FileStorage) error {
 		return err
 	}
 
+	var b strings.Builder
 	if len(sessions) == 0 {
-		fmt.Fprintln(w, "No sessions found")
-		return nil
-	}
+		b.WriteString("No sessions found\n")
+	} else {
+		b.WriteString("Available sessions:\n")
+		for _, name := range sessions {
+			// Load session to get basic info
+			sess, err := storage.Load(name)
+			if err != nil {
+				fmt.Fprintf(&b, "  %s (error: %v)\n", name, err)
+				continue
+			}
 
-	fmt.Fprintln(w, "Available sessions:")
-	for _, name := range sessions {
-		// Load session to get basic info
-		sess, err := storage.Load(name)
-		if err != nil {
-			fmt.Fprintf(w, "  %s (error: %v)\n", name, err)
-			continue
+			fmt.Fprintf(&b, "  %s (cookies: %d, headers: %d, updated: %s)\n",
+				name, len(sess.Cookies), len(sess.Headers), sess.Updated.Format("2006-01-02 15:04"))
 		}
-
-		fmt.Fprintf(w, "  %s (cookies: %d, headers: %d, updated: %s)\n",
-			name, len(sess.Cookies), len(sess.Headers), sess.Updated.Format("2006-01-02 15:04"))
 	}
-	return nil
+	_, err = io.WriteString(w, b.String())
+	return err
 }
 
 func sessionShow(args []string) {
-	fs := flag.NewFlagSet("session show", flag.ExitOnError)
+	fs := flag.NewFlagSet("session show", flag.ContinueOnError)
 	verbose := fs.Bool("v", false, "Show full details (unmask values)")
 	verboseLong := fs.Bool("verbose", false, "Show full details (unmask values)")
-	fs.Parse(args)
+	parseOrExit(fs, args)
 
 	if fs.NArg() < 1 {
 		fmt.Fprintf(os.Stderr, "Error: session name required\n")
@@ -159,7 +172,9 @@ func confirmClear(name string, force bool) bool {
 
 	fmt.Printf("Are you sure you want to clear session %q? (y/N): ", name)
 	var response string
-	fmt.Scanln(&response)
+	if _, err := fmt.Scanln(&response); err != nil {
+		return false // empty or unreadable input means "no"
+	}
 
 	return response == "y" || response == "Y"
 }
