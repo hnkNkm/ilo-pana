@@ -5,9 +5,12 @@
 	import TopBar from '$lib/components/TopBar.svelte';
 	import Sidebar from '$lib/components/Sidebar.svelte';
 	import SaveDialog from '$lib/components/SaveDialog.svelte';
+	import ShortcutsDialog from '$lib/components/ShortcutsDialog.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { Toaster } from '$lib/components/ui/sonner';
 	import EnvironmentDialog from '$lib/components/EnvironmentDialog.svelte';
+	import { confirm } from '$lib/state/confirm.svelte';
+	import { isTypingTarget, matchShortcut } from '$lib/shortcuts';
 	import { debounce } from '$lib/debounce';
 	import { loadWorkingDraft, saveWorkingDraft } from '$lib/working-draft';
 	import { app } from '$lib/state/app.svelte';
@@ -27,9 +30,36 @@
 	});
 
 	function handleKeydown(e: KeyboardEvent) {
-		if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-			e.preventDefault();
-			void app.send();
+		const shortcut = matchShortcut({
+			key: e.key,
+			metaKey: e.metaKey,
+			ctrlKey: e.ctrlKey,
+			altKey: e.altKey,
+			shiftKey: e.shiftKey,
+			isComposing: e.isComposing,
+			typing: isTypingTarget(e.target as HTMLElement | null),
+		});
+		if (!shortcut) return;
+		// While a dialog is open, shortcuts must not act on the editor behind it.
+		const modalOpen = ui.saveDialogOpen || ui.environmentDialogOpen || ui.shortcutsOpen || confirm.pending !== null;
+		if (modalOpen) return;
+		e.preventDefault();
+		switch (shortcut) {
+			case 'send':
+				void app.send();
+				break;
+			case 'save':
+				ui.saveDialogOpen = true;
+				break;
+			case 'focusUrl': {
+				const url = document.getElementById('request-url') as HTMLInputElement | null;
+				url?.focus();
+				url?.select();
+				break;
+			}
+			case 'help':
+				ui.shortcutsOpen = true;
+				break;
 		}
 	}
 
@@ -66,6 +96,7 @@
 </div>
 
 <SaveDialog />
+<ShortcutsDialog />
 <EnvironmentDialog />
 <ConfirmDialog />
 <Toaster position="bottom-right" />

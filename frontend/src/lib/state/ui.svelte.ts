@@ -1,5 +1,6 @@
 // Presentation state: theme and layout. Persisted in localStorage.
 
+import { isMacPlatform } from '../shortcuts';
 import { parseThemePreference, resolveTheme, THEME_KEY, type ResolvedTheme, type ThemePreference } from '../theme';
 
 const SIDEBAR_KEY = 'ilo-pana-sidebar-open';
@@ -28,6 +29,10 @@ export class UiState {
 	resolvedTheme = $derived<ResolvedTheme>(resolveTheme(this.theme, this.systemPrefersDark));
 	sidebarOpen = $state(read(SIDEBAR_KEY) !== 'false');
 	saveDialogOpen = $state(false);
+	shortcutsOpen = $state(false);
+	/** Active request editor tab (params, headers, auth, variables, assertions, body). */
+	requestTab = $state('params');
+	isMac = typeof navigator !== 'undefined' && isMacPlatform(navigator.platform ?? '', navigator.userAgent ?? '');
 	environmentDialogOpen = $state(false);
 	/** Environment loaded into the editor dialog ('' = a new one). */
 	environmentEditTarget = $state('');

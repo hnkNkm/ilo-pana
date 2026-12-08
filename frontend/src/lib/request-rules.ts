@@ -34,6 +34,11 @@ function hasBodyContent(p: RequestPayload<{ key: string }>): boolean {
 	return p.bodyFormat === 'raw' ? p.body.trim() !== '' : p.formFields.some((f) => f.key.trim() !== '');
 }
 
+/** True when a draft carries a body the Body tab would show. */
+export function draftHasBody(draft: { body: string; bodyFormat: DraftBodyFormat; formFields: Array<{ key: string }> }): boolean {
+	return hasBodyContent(draft);
+}
+
 /** HEAD responses carry no body semantics, so a HEAD request never sends one. */
 export function requestPayload<F>(method: string, payload: RequestPayload<F>): RequestPayload<F> {
 	return method === 'HEAD' ? { body: '', bodyFormat: 'raw', formFields: [] } : payload;

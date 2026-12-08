@@ -7,11 +7,17 @@
 	import AssertionsTab from '$lib/components/AssertionsTab.svelte';
 	import BodyTab from '$lib/components/BodyTab.svelte';
 	import { request } from '$lib/state/request.svelte';
+	import { ui } from '$lib/state/ui.svelte';
 
 	// The Body tab is unavailable for HEAD; fall back so a disabled tab cannot stay open.
-	let activeTab = $state('params');
-	const shownTab = $derived(activeTab === 'body' && request.method === 'HEAD' ? 'params' : activeTab);
+	const shownTab = $derived(ui.requestTab === 'body' && request.method === 'HEAD' ? 'params' : ui.requestTab);
 </script>
+
+{#snippet count(n: number)}
+	{#if n > 0}
+		<span class="ml-1 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground" aria-label={`${n} active`}>{n}</span>
+	{/if}
+{/snippet}
 
 <section class="space-y-3 p-3" aria-label="Request">
 	<UrlBar />
@@ -25,18 +31,18 @@
 
 	<OptionsBar />
 
-	<Tabs bind:value={() => shownTab, (v) => (activeTab = v)} class="w-full">
+	<Tabs bind:value={() => shownTab, (v) => (ui.requestTab = v)} class="w-full">
 		<TabsList class="grid w-full grid-cols-6">
-			<TabsTrigger value="params">Params</TabsTrigger>
-			<TabsTrigger value="headers">Headers</TabsTrigger>
+			<TabsTrigger value="params">Params{@render count(request.paramCount)}</TabsTrigger>
+			<TabsTrigger value="headers">Headers{@render count(request.headerCount)}</TabsTrigger>
 			<TabsTrigger value="auth">
 				Auth
 				{#if request.authNeedsReentry}
 					<span class="ml-1 text-warning" title="Re-enter the secret" aria-label="Secret must be re-entered">●</span>
 				{/if}
 			</TabsTrigger>
-			<TabsTrigger value="variables">Variables</TabsTrigger>
-			<TabsTrigger value="assertions">Assertions</TabsTrigger>
+			<TabsTrigger value="variables">Variables{@render count(request.variableCount)}</TabsTrigger>
+			<TabsTrigger value="assertions">Assertions{@render count(request.assertionCount)}</TabsTrigger>
 			<TabsTrigger value="body" disabled={request.method === 'HEAD'}>Body</TabsTrigger>
 		</TabsList>
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bodyWarning, buildRequestHeaders, clampTimeoutSec, requestPayload, sendBlockedReason, type PayloadFormField } from './request-rules';
+import { draftHasBody, bodyWarning, buildRequestHeaders, clampTimeoutSec, requestPayload, sendBlockedReason, type PayloadFormField } from './request-rules';
 
 describe('clampTimeoutSec', () => {
 	it('passes valid values through', () => {
@@ -102,5 +102,14 @@ describe('buildRequestHeaders', () => {
 		expect(buildRequestHeaders(rows, none)).toEqual({ Authorization: 'manual' });
 		expect(buildRequestHeaders(rows, { ...none, type: 'bearer', token: '  ' })).toEqual({ Authorization: 'manual' });
 		expect(buildRequestHeaders(rows, { ...none, type: 'basic', username: ' ', password: 'x' })).toEqual({ Authorization: 'manual' });
+	});
+});
+
+describe('draftHasBody', () => {
+	it('is true for a raw body or named form fields only', () => {
+		expect(draftHasBody({ body: '{}', bodyFormat: 'raw', formFields: [] })).toBe(true);
+		expect(draftHasBody({ body: ' ', bodyFormat: 'raw', formFields: [{ key: 'a' }] })).toBe(false);
+		expect(draftHasBody({ body: '', bodyFormat: 'form-data', formFields: [{ key: 'a' }] })).toBe(true);
+		expect(draftHasBody({ body: 'ignored', bodyFormat: 'urlencoded', formFields: [{ key: ' ' }] })).toBe(false);
 	});
 });

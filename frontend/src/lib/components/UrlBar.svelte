@@ -8,6 +8,8 @@
 	import { methodColorClass } from '$lib/format';
 	import { request } from '$lib/state/request.svelte';
 	import { app } from '$lib/state/app.svelte';
+	import { ui } from '$lib/state/ui.svelte';
+	import { shortcutLabel } from '$lib/shortcuts';
 
 	const httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 </script>
@@ -32,9 +34,17 @@
 	<Input
 		type="url"
 		placeholder="Enter request URL (e.g., https://pokeapi.co/api/v2/pokemon/pikachu)"
+		id="request-url"
 		aria-label="Request URL"
 		value={request.url}
 		oninput={(e) => request.setUrl(e.currentTarget.value)}
+		onkeydown={(e) => {
+			// Plain Enter sends; Cmd/Ctrl+Enter is handled globally. Ignore Enter that confirms IME text.
+			if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.isComposing) {
+				e.preventDefault();
+				void app.send();
+			}
+		}}
 		list="url-history"
 		class="min-w-0 flex-1 font-mono"
 	/>
@@ -50,6 +60,7 @@
 		{:else}
 			<Send class="mr-2 h-4 w-4" />
 			Send
+			<kbd class="ml-2 rounded bg-primary-foreground/20 px-1 font-sans text-[10px] font-medium">{shortcutLabel('send', ui.isMac)}</kbd>
 		{/if}
 	</Button>
 	<Button variant="outline" onclick={() => app.copyAsCurl()} disabled={!request.url} title="Copy the current request as a curl command">

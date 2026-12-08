@@ -35,9 +35,11 @@ import {
 import { collectionNameFromJson, wouldOverwriteRequest, wouldReplaceCollection } from '../collection-rules';
 import { notify } from '../notify';
 import { fromSavedRequest, type RequestDraft } from '../request-draft';
+import { draftHasBody } from '../request-rules';
 import { applyError, NO_RESULT, responseResult, type LastResult } from '../response-state';
 import { confirm } from './confirm.svelte';
 import { request, type RequestState } from './request.svelte';
+import { ui } from './ui.svelte';
 
 const storage = typeof localStorage === 'undefined' ? null : localStorage;
 
@@ -132,6 +134,8 @@ export class AppState {
 		this.req.apply(draft);
 		this.req.markClean();
 		this.lastResult = NO_RESULT;
+		// A restored request that carries a body opens on the Body tab.
+		if (draftHasBody(draft)) ui.requestTab = 'body';
 	}
 
 	// ---- History -------------------------------------------------------------

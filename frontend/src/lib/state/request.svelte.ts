@@ -19,6 +19,7 @@ import {
 } from '../request-rules';
 import { ensureRowIds, newKeyValueRow, newRowId, type KeyValueRow, type ParamRow } from '../rows';
 import { buildUrlFromParams, mergeParamsFromUrl, parseQueryParams } from '../url-utils';
+import { countActiveRows } from '../tab-counts';
 import { draftIsDirty, draftKey, type WorkingDraft } from '../working-draft';
 
 export interface FormFieldRow {
@@ -90,6 +91,10 @@ export class RequestState {
 			token: this.authToken,
 		})
 	);
+	paramCount = $derived(countActiveRows(this.queryParams));
+	headerCount = $derived(countActiveRows(this.headers));
+	variableCount = $derived(countActiveRows(this.variables));
+	assertionCount = $derived(this.assertionRules.length);
 	/** Key of the last loaded/saved draft; null = restored unsaved work with no known clean state. */
 	baseline = $state<string | null>(null);
 	/** True when the editor differs from the last loaded/saved/sent draft. */

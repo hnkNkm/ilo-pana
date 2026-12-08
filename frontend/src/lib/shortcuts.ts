@@ -1,0 +1,75 @@
+// Keyboard shortcut rules. Pure: components pass in a plain description of the
+// key event and act on the returned id.
+
+export type ShortcutId = 'send' | 'save' | 'focusUrl' | 'help';
+
+export interface KeyInfo {
+	key: string;
+	metaKey: boolean;
+	ctrlKey: boolean;
+	altKey: boolean;
+	shiftKey: boolean;
+	/** True during IME composition (Enter then confirms text, it must not trigger actions). */
+	isComposing: boolean;
+	/** True when focus is in a control that takes text input. */
+	typing: boolean;
+}
+
+export interface ShortcutInfo {
+	id: ShortcutId | 'sendFromUrl';
+	description: string;
+	/** Display strings per platform. */
+	mac: string;
+	other: string;
+}
+
+export const SHORTCUTS: readonly ShortcutInfo[] = [
+	{ id: 'send', description: 'Send the request', mac: '⌘⏎', other: 'Ctrl+Enter' },
+	{ id: 'sendFromUrl', description: 'Send the request (from the URL field)', mac: '⏎', other: 'Enter' },
+	{ id: 'save', description: 'Save the request to a collection', mac: '⌘S', other: 'Ctrl+S' },
+	{ id: 'focusUrl', description: 'Focus the URL field', mac: '⌘L', other: 'Ctrl+L' },
+	{ id: 'help', description: 'Show keyboard shortcuts', mac: '? or ⌘/', other: '? or Ctrl+/' },
+];
+
+export function shortcutLabel(id: ShortcutInfo['id'], isMac: boolean): string {
+	const info = SHORTCUTS.find((s) => s.id === id);
+	if (!info) return '';
+	return isMac ? info.mac : info.other;
+}
+
+export function isMacPlatform(platform: string, userAgent: string): boolean {
+	return /mac|iphone|ipad|ipod/i.test(platform) || /mac os|iphone|ipad/i.test(userAgent);
+}
+
+const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image']);
+
+/** Whether typing characters into this element should not be treated as shortcuts. */
+export function isTypingTarget(target: { tagName?: string; type?: string; isContentEditable?: boolean } | null | undefined): boolean {
+	if (!target) return false;
+	if (target.isContentEditable) return true;
+	const tag = (target.tagName ?? '').toUpperCase();
+	if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+	if (tag === 'INPUT') return !NON_TEXT_INPUT_TYPES.has((target.type ?? 'text').toLowerCase());
+	return false;
+}
+
+/**
+ * Maps a key event to an app shortcut. Cmd and Ctrl are interchangeable;
+ * the plain "?" shortcut only applies when the user is not typing.
+ */
+export function matchShortcut(e: KeyInfo): ShortcutId | null {
+	if (e.isComposing) return null;
+	const mod = e.metaKey || e.ctrlKey;
+	const key = e.key.toLowerCase();
+	if (mod && !e.altKey) {
+		if (key === 'enter') return 'send';
+		if (!e.shiftKey) {
+			if (key === 's') return 'save';
+			if (key === 'l') return 'focusUrl';
+			if (key === '/') return 'help';
+		}
+		return null;
+	}
+	if (!mod && !e.altKey && e.key === '?' && !e.typing) return 'help';
+	return null;
+}

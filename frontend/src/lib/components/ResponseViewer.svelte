@@ -83,7 +83,15 @@
 			<TabsList class="grid w-full grid-cols-3">
 				<TabsTrigger value="body">Body</TabsTrigger>
 				<TabsTrigger value="headers">Headers</TabsTrigger>
-				<TabsTrigger value="assertions">Assertions</TabsTrigger>
+				<TabsTrigger value="assertions">
+					Assertions
+					{#if assertionResults.length > 0}
+						<span
+							class="ml-1 rounded-full px-1.5 text-[10px] font-semibold {assertionPassedCount === assertionResults.length ? 'bg-success text-success-foreground' : 'bg-destructive text-destructive-foreground'}"
+							aria-label={`${assertionPassedCount} of ${assertionResults.length} assertions passed`}
+						>{assertionPassedCount}/{assertionResults.length}</span>
+					{/if}
+				</TabsTrigger>
 			</TabsList>
 
 			<TabsContent value="body" class="mt-2 min-h-0 flex-1 flex-col gap-2 data-[state=active]:flex">
