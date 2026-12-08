@@ -15,18 +15,20 @@
 
 {#snippet count(n: number)}
 	{#if n > 0}
-		<span class="ml-1 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground" aria-label={`${n} active`}>{n}</span>
+		<span class="ml-1 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground" aria-hidden="true">{n}</span>
+		<span class="sr-only">, {n} active</span>
 	{/if}
 {/snippet}
 
-<section class="space-y-3 p-3" aria-label="Request">
+<section class="space-y-3 p-3" aria-labelledby="request-heading">
+	<h2 id="request-heading" class="sr-only">Request</h2>
 	<UrlBar />
 
 	{#if request.blockedReason}
-		<p class="text-xs text-warning">{request.blockedReason}</p>
+		<p class="text-xs text-warning" role="status">{request.blockedReason}</p>
 	{/if}
 	{#if request.bodyWarn && request.method === 'HEAD'}
-		<p class="text-xs text-warning">{request.bodyWarn}</p>
+		<p class="text-xs text-warning" role="status">{request.bodyWarn}</p>
 	{/if}
 
 	<OptionsBar />
@@ -38,7 +40,8 @@
 			<TabsTrigger value="auth">
 				Auth
 				{#if request.authNeedsReentry}
-					<span class="ml-1 text-warning" title="Re-enter the secret" aria-label="Secret must be re-entered">●</span>
+					<span class="ml-1 text-warning" title="Re-enter the secret" aria-hidden="true">●</span>
+					<span class="sr-only">, secret must be re-entered</span>
 				{/if}
 			</TabsTrigger>
 			<TabsTrigger value="variables">Variables{@render count(request.variableCount)}</TabsTrigger>

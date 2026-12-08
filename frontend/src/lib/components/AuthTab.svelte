@@ -38,7 +38,7 @@
 		<Input type="password" placeholder="Token" aria-label="Token" bind:value={request.authToken} class="font-mono" />
 	{/if}
 	{#if request.authNeedsReentry}
-		<p class="text-xs text-warning">
+		<p class="text-xs text-warning" role="status">
 			{request.authType === 'basic' ? 'Password' : 'Token'} is not stored with saved or restored requests. Re-enter it to authenticate.
 		</p>
 	{/if}

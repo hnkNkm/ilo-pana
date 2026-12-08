@@ -7,7 +7,7 @@
 <div class="space-y-1">
 	{#each app.history as entry (`${entry.method} ${entry.url}`)}
 		<button
-			class="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-accent"
+			class="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
 			onclick={() => app.restoreHistory(entry)}
 			title={`Restore ${entry.method} ${entry.url}`}
 		>

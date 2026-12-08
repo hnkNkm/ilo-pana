@@ -125,6 +125,13 @@
 	});
 </script>
 
+<a
+	href="#request-url"
+	class="sr-only z-50 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
+	onclick={(e) => {
+		e.preventDefault();
+		document.getElementById('request-url')?.focus();
+	}}>Skip to the request</a>
 <div class="flex h-dvh flex-col bg-background text-foreground">
 	<TopBar />
 	<div class="flex min-h-0 flex-1">

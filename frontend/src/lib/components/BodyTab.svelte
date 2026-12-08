@@ -19,12 +19,12 @@
 
 <div class="space-y-2">
 	{#if request.bodyWarn}
-		<p class="text-xs text-warning">{request.bodyWarn}</p>
+		<p class="text-xs text-warning" role="status">{request.bodyWarn}</p>
 	{/if}
 	<div class="flex flex-wrap gap-2">
 		<div class="w-36">
 			<Select type="single" bind:value={request.bodyFormat}>
-				<SelectTrigger>
+				<SelectTrigger aria-label="Body type">
 					<span>{request.bodyFormat === 'raw' ? 'Raw' : request.bodyFormat === 'form-data' ? 'Form-Data' : 'URL Encoded'}</span>
 				</SelectTrigger>
 				<SelectContent>
@@ -38,6 +38,7 @@
 	{#if request.bodyFormat === 'raw'}
 		<Textarea
 			placeholder="Request body (JSON, XML, etc.)"
+			aria-label="Request body"
 			bind:value={request.body}
 			class="min-h-[140px] font-mono text-sm"
 		/>
@@ -49,7 +50,7 @@
 					{#if request.bodyFormat === 'form-data'}
 						<div class="w-24">
 							<Select type="single" bind:value={f.type}>
-								<SelectTrigger>
+								<SelectTrigger aria-label="Field type">
 									<span>{f.type === 'file' ? 'File' : 'Text'}</span>
 								</SelectTrigger>
 								<SelectContent>
@@ -67,6 +68,7 @@
 								type="file"
 								id={fileInputId(f.id)}
 								class="hidden"
+								aria-label={`File for ${f.key || 'field'}`}
 								onchange={(e) => onFileSelect(f.id, e.currentTarget)}
 							/>
 							<Button variant="outline" size="sm" onclick={() => document.getElementById(fileInputId(f.id))?.click()}>

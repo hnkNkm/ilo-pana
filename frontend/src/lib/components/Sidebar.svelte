@@ -12,6 +12,7 @@
 </script>
 
 <aside class="flex w-[260px] shrink-0 flex-col overflow-y-auto border-r bg-sidebar text-sidebar-foreground" aria-label="Collections, history and environments">
+	<h2 class="sr-only">Collections, history and environments</h2>
 	<Accordion type="multiple" bind:value={open} class="px-3">
 		<AccordionItem value="collections">
 			<AccordionTrigger class="py-2.5 items-center">

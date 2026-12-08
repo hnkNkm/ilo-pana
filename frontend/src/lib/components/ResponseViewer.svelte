@@ -39,6 +39,16 @@
 		void (resp.isBinary ? app.saveResponse(resp.bodyBase64, true, name) : app.saveResponse(resp.body, false, name));
 	}
 
+	const announcement = $derived(
+		app.isLoading
+			? 'Sending request'
+			: result.kind === 'response'
+				? `Response received: ${result.status || result.statusCode}, ${result.elapsedMs} milliseconds`
+				: result.kind === 'cancelled'
+					? 'Request cancelled'
+					: ''
+	);
+
 	let tab = $state('body');
 	let searchOpen = $state(false);
 	let focusTick = $state(0);
@@ -55,7 +65,10 @@
 
 <!-- The pane takes focus (tabindex -1) so Cmd/Ctrl+F works after clicking anywhere in it. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section class="flex h-full min-h-0 flex-col p-3 outline-none" aria-label="Response" tabindex="-1" onkeydown={onPaneKeydown}>
+<section class="flex h-full min-h-0 flex-col p-3 outline-none" aria-labelledby="response-heading" tabindex="-1" onkeydown={onPaneKeydown}>
+	<h2 id="response-heading" class="sr-only">Response</h2>
+	<!-- Announces progress and outcome to screen readers; the visible UI shows them on its own. -->
+	<p class="sr-only" role="status" aria-live="polite">{announcement}</p>
 	{#if result.kind === 'error'}
 		<Alert variant="destructive">
 			<AlertDescription>{result.message}</AlertDescription>
@@ -100,12 +113,14 @@
 				<TabsTrigger value="body">Body</TabsTrigger>
 				<TabsTrigger value="headers">
 					Headers
-					<span class="ml-1 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground" aria-label={`${resp.headers.length} headers`}>{resp.headers.length}</span>
+					<span class="ml-1 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground" aria-hidden="true">{resp.headers.length}</span>
+					<span class="sr-only">, {resp.headers.length} headers</span>
 				</TabsTrigger>
 				<TabsTrigger value="cookies">
 					Cookies
 					{#if resp.cookies.length > 0}
-						<span class="ml-1 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground" aria-label={`${resp.cookies.length} cookies`}>{resp.cookies.length}</span>
+						<span class="ml-1 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground" aria-hidden="true">{resp.cookies.length}</span>
+						<span class="sr-only">, {resp.cookies.length} cookies</span>
 					{/if}
 				</TabsTrigger>
 				<TabsTrigger value="timing">Timing</TabsTrigger>
@@ -115,8 +130,9 @@
 					{#if assertionResults.length > 0}
 						<span
 							class="ml-1 rounded-full px-1.5 text-[10px] font-semibold {assertionPassedCount === assertionResults.length ? 'bg-success text-success-foreground' : 'bg-destructive text-destructive-foreground'}"
-							aria-label={`${assertionPassedCount} of ${assertionResults.length} assertions passed`}
+							aria-hidden="true"
 						>{assertionPassedCount}/{assertionResults.length}</span>
+						<span class="sr-only">, {assertionPassedCount} of {assertionResults.length} assertions passed</span>
 					{/if}
 				</TabsTrigger>
 			</TabsList>

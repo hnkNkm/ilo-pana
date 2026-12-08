@@ -116,19 +116,25 @@
 			</ul>
 		{/if}
 	</div>
-	{#if app.isLoading}
-		<Button variant="outline" onclick={() => app.cancel()} class="min-w-28" title="Cancel the request (Esc)">
-			<LoaderCircle class="mr-2 h-4 w-4 animate-spin" />
+	<!-- One button for both states, so keyboard focus stays on it while a request runs. -->
+	<Button
+		variant={app.isLoading ? 'outline' : 'default'}
+		onclick={() => (app.isLoading ? app.cancel() : app.send())}
+		disabled={!app.isLoading && (!request.url || !!request.blockedReason)}
+		aria-busy={app.isLoading}
+		title={app.isLoading ? 'Cancel the request (Esc)' : undefined}
+		class="min-w-28"
+	>
+		{#if app.isLoading}
+			<LoaderCircle class="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
 			Cancel
 			<kbd class="ml-2 rounded bg-muted px-1 font-sans text-[10px] font-medium">Esc</kbd>
-		</Button>
-	{:else}
-		<Button onclick={() => app.send()} disabled={!request.url || !!request.blockedReason} class="min-w-28">
-			<Send class="mr-2 h-4 w-4" />
+		{:else}
+			<Send class="mr-2 h-4 w-4" aria-hidden="true" />
 			Send
 			<kbd class="ml-2 rounded bg-primary-foreground/20 px-1 font-sans text-[10px] font-medium">{shortcutLabel('send', ui.isMac)}</kbd>
-		</Button>
-	{/if}
+		{/if}
+	</Button>
 	<Button variant="outline" size="icon" onclick={() => app.copyAsCurl()} disabled={!request.url} aria-label="Copy as cURL" title="Copy the current request as a curl command">
 		<Copy class="h-4 w-4" />
 	</Button>

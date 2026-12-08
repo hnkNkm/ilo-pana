@@ -14,9 +14,9 @@
 			{#if name === request.environment}
 				<Badge variant="outline" class="border-success text-[10px] text-success">active</Badge>
 			{:else}
-				<Button variant="ghost" size="sm" class="h-6 px-2 text-xs" onclick={() => (request.environment = name)} title="Use this environment for requests">Use</Button>
+				<Button variant="ghost" size="sm" class="h-6 px-2 text-xs" onclick={() => (request.environment = name)} title="Use this environment for requests" aria-label={`Use environment ${name}`}>Use</Button>
 			{/if}
-			<Button variant="ghost" size="sm" class="h-6 px-2 text-xs" onclick={() => ui.openEnvironmentEditor(name)} title="Edit environment">Edit</Button>
+			<Button variant="ghost" size="sm" class="h-6 px-2 text-xs" onclick={() => ui.openEnvironmentEditor(name)} title="Edit environment" aria-label={`Edit environment ${name}`}>Edit</Button>
 		</div>
 	{:else}
 		<p class="text-xs text-muted-foreground">{'Named sets of variables merged into {{VAR}} expansion.'}</p>

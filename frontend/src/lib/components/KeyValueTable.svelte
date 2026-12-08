@@ -57,31 +57,31 @@
 </script>
 
 <div class="space-y-2">
-	{#each rows as row (row.id)}
+	{#each rows as row, i (row.id)}
 		<div class="flex gap-2 items-center">
 			{#if showEnabled}
 				<Checkbox
 					checked={row.enabled ?? true}
 					onCheckedChange={(v) => toggle(row, v === true)}
-					aria-label={`Enable ${rowLabel}`}
+					aria-label={`Enable ${rowLabel} ${i + 1}`}
 					title={`Enable / disable this ${rowLabel}`}
 				/>
 			{/if}
 			<Input
 				placeholder={keyPlaceholder}
-				aria-label={keyPlaceholder}
+				aria-label={`${keyPlaceholder} ${i + 1}`}
 				value={row.key}
 				oninput={(e) => edit(row, 'key', e.currentTarget.value)}
 				class={inputClass}
 			/>
 			<Input
 				placeholder={valuePlaceholder}
-				aria-label={valuePlaceholder}
+				aria-label={`${valuePlaceholder} ${i + 1}`}
 				value={row.value}
 				oninput={(e) => edit(row, 'value', e.currentTarget.value)}
 				class={inputClass}
 			/>
-			<Button variant="outline" size="icon" onclick={() => remove(row.id)} aria-label={`Remove ${rowLabel}`} title={`Remove ${rowLabel}`}>
+			<Button variant="outline" size="icon" onclick={() => remove(row.id)} aria-label={`Remove ${rowLabel} ${i + 1}`} title={`Remove ${rowLabel}`}>
 				<Trash2 class="h-4 w-4" />
 			</Button>
 		</div>
