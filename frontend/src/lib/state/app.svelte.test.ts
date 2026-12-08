@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyDraft } from '../request-draft';
 
-vi.mock('../notify', () => ({ notify: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
+vi.mock('../notify', () => ({ notify: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
 vi.mock('./confirm.svelte', () => ({ confirm: { ask: vi.fn() } }));
 
 vi.mock('../app-client', () => ({
@@ -159,6 +159,39 @@ describe('draft protection', () => {
 		expect(req.url).toBe('https://e.com/mine');
 		await app.importCurlFromClipboard();
 		expect(req.url).toBe('https://e.com/c');
+	});
+});
+
+describe('cURL import and export', () => {
+	it('imports a multipart command: file parts must be re-attached, warnings become a toast', async () => {
+		vi.mocked(client.importCurl).mockResolvedValue({
+			method: 'POST',
+			url: 'https://e.com/up',
+			headers: {},
+			bodyFormat: 'multipart',
+			formFields: [
+				{ key: 'name', value: 'alice', isFile: false },
+				{ key: 'avatar', isFile: true, fileName: 'a.png', contentType: 'image/png' },
+			],
+			warnings: ['form field "avatar": choose "a.png" again'],
+		} as unknown as client.CurlRequest);
+		Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { readText: async () => 'curl -F ...', writeText: vi.fn() } }, configurable: true });
+		await app.importCurlFromClipboard();
+		expect(req.bodyFormat).toBe('form-data');
+		expect(req.formFields.map((f) => [f.key, f.type, f.fileReady])).toEqual([['name', 'text', false], ['avatar', 'file', false]]);
+		expect(req.blockedReason).toMatch(/"avatar"/);
+		expect(notify.warning).toHaveBeenCalledWith(expect.stringContaining('choose "a.png" again'));
+		expect(notify.success).toHaveBeenCalled();
+	});
+
+	it('Copy as cURL sends the full request input so the backend can resolve variables', async () => {
+		Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { readText: async () => '', writeText: vi.fn().mockResolvedValue(undefined) } }, configurable: true });
+		vi.mocked(client.generateCurl).mockResolvedValueOnce('curl x');
+		req.url = 'https://{{HOST}}/a';
+		req.environment = 'dev';
+		req.variables = [{ id: '1', key: 'HOST', value: 'h' }];
+		await app.copyAsCurl();
+		expect(vi.mocked(client.generateCurl).mock.calls[0][0]).toMatchObject({ url: 'https://{{HOST}}/a', environment: 'dev', variables: { HOST: 'h' } });
 	});
 });
 

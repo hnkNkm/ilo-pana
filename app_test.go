@@ -489,3 +489,58 @@ components:
 		}
 	})
 }
+
+func TestImportCurl(t *testing.T) {
+	app := newTestApp(t)
+
+	t.Run("parses a request", func(t *testing.T) {
+		req, err := app.ImportCurl(`curl -X PUT https://example.com/x -H 'A: 1' -d 'b=2'`)
+		if err != nil {
+			t.Fatalf("ImportCurl() error = %v", err)
+		}
+		if req.Method != "PUT" || req.URL != "https://example.com/x" || req.Body != "b=2" || req.Headers["A"] != "1" {
+			t.Errorf("ImportCurl() = %+v", req)
+		}
+	})
+
+	t.Run("returns nil on error", func(t *testing.T) {
+		req, err := app.ImportCurl(`curl -X`)
+		if err == nil {
+			t.Fatal("ImportCurl() error = nil, want error")
+		}
+		if req != nil {
+			t.Errorf("ImportCurl() = %+v on error, want nil", req)
+		}
+	})
+
+	t.Run("form upload carries fields and warnings", func(t *testing.T) {
+		req, err := app.ImportCurl(`curl -F name=alice -F 'avatar=@/tmp/a.png;type=image/png' https://example.com/up`)
+		if err != nil {
+			t.Fatalf("ImportCurl() error = %v", err)
+		}
+		if req.BodyFormat != config.BodyFormatMultipart || len(req.FormFields) != 2 || !req.FormFields[1].IsFile ||
+			req.FormFields[1].FileName != "a.png" || len(req.FormFields[1].FileContent) != 0 || len(req.Warnings) == 0 {
+			t.Errorf("ImportCurl() = %+v", req)
+		}
+		out, _ := json.Marshal(req)
+		for _, key := range []string{`"bodyFormat":"multipart"`, `"formFields":[`, `"isFile":true`, `"warnings":[`} {
+			if !strings.Contains(string(out), key) {
+				t.Errorf("JSON %s lacks %s", out, key)
+			}
+		}
+	})
+}
+
+func TestGenerateCurl(t *testing.T) {
+	app := newTestApp(t)
+	if err := app.SaveEnvironment("dev", map[string]string{"HOST": "dev.example.com"}); err != nil {
+		t.Fatalf("SaveEnvironment() error = %v", err)
+	}
+	got, err := app.GenerateCurl(service.CurlParams{Method: "GET", URL: "https://{{HOST}}/a", Environment: "dev"})
+	if err != nil {
+		t.Fatalf("GenerateCurl() error = %v", err)
+	}
+	if !strings.Contains(got, "'https://dev.example.com/a'") {
+		t.Errorf("GenerateCurl() = %q, want resolved host", got)
+	}
+}

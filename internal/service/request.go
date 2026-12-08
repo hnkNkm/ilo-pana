@@ -7,6 +7,7 @@ import (
 
 	"ilo-pana/internal/client"
 	"ilo-pana/internal/config"
+	"ilo-pana/internal/curl"
 	"ilo-pana/internal/request"
 	"ilo-pana/internal/response"
 	"ilo-pana/internal/variables"
@@ -14,17 +15,17 @@ import (
 
 // RequestParams holds parameters for executing an HTTP request.
 type RequestParams struct {
-	Method      string
-	URL         string
-	Body        string
-	BodyFormat  config.BodyFormat // "", "raw", "multipart", "urlencoded"
-	FormFields  []config.FormField
-	Headers     map[string]string
-	TimeoutMs   int // Timeout in milliseconds, default 30000 (30 seconds)
-	SessionName string
-	SessionNew  bool
-	Variables   map[string]string
-	Environment string // Name of the selected environment, "" for none
+	Method      string             `json:"method"`
+	URL         string             `json:"url"`
+	Body        string             `json:"body"`
+	BodyFormat  config.BodyFormat  `json:"bodyFormat"` // "", "raw", "multipart", "urlencoded"
+	FormFields  []config.FormField `json:"formFields"`
+	Headers     map[string]string  `json:"headers"`
+	TimeoutMs   int                `json:"timeoutMs"` // Timeout in milliseconds, default 30000 (30 seconds)
+	SessionName string             `json:"sessionName"`
+	SessionNew  bool               `json:"sessionNew"`
+	Variables   map[string]string  `json:"variables"`
+	Environment string             `json:"environment"` // Name of the selected environment, "" for none
 }
 
 // RequestExecutor executes HTTP requests with environment and
@@ -48,20 +49,9 @@ func NewRequestExecutor(environments *EnvironmentService) *RequestExecutor {
 func (e *RequestExecutor) Execute(params RequestParams) (*response.ResponseData, error) {
 	method := strings.ToUpper(params.Method)
 
-	// Merge environment variables with request-level variables
-	// (request-level variables take precedence)
-	vars := make(map[string]string)
-	if params.Environment != "" {
-		env, err := e.environments.Load(params.Environment)
-		if err != nil {
-			return nil, fmt.Errorf("failed to load environment %q: %w", params.Environment, err)
-		}
-		for k, v := range env.Variables {
-			vars[k] = v
-		}
-	}
-	for k, v := range params.Variables {
-		vars[k] = v
+	vars, err := e.mergeVariables(params.Environment, params.Variables)
+	if err != nil {
+		return nil, err
 	}
 
 	// Expand {{VAR}} variables in URL, headers, body and form fields. The
@@ -136,6 +126,66 @@ func (e *RequestExecutor) Execute(params RequestParams) (*response.ResponseData,
 		data.Warning = warning
 	}
 	return data, nil
+}
+
+// mergeVariables merges the selected environment's variables with
+// request-level variables (request-level variables take precedence).
+func (e *RequestExecutor) mergeVariables(environment string, requestVars map[string]string) (map[string]string, error) {
+	vars := make(map[string]string)
+	if environment != "" {
+		env, err := e.environments.Load(environment)
+		if err != nil {
+			return nil, fmt.Errorf("failed to load environment %q: %w", environment, err)
+		}
+		for k, v := range env.Variables {
+			vars[k] = v
+		}
+	}
+	for k, v := range requestVars {
+		vars[k] = v
+	}
+	return vars, nil
+}
+
+// CurlParams is the request state "Copy as cURL" renders. Variables and the
+// selected environment are resolved before rendering, so the command is what
+// would actually be sent.
+type CurlParams struct {
+	Method      string             `json:"method"`
+	URL         string             `json:"url"`
+	Headers     map[string]string  `json:"headers"`
+	Body        string             `json:"body"`
+	BodyFormat  config.BodyFormat  `json:"bodyFormat"`
+	FormFields  []config.FormField `json:"formFields"`
+	Environment string             `json:"environment"`
+	Variables   map[string]string  `json:"variables"`
+}
+
+// GenerateCurl renders params as a curl command. {{VAR}} placeholders are
+// resolved from the environment and request variables only (never from the
+// process environment); undefined ones stay literal.
+func (e *RequestExecutor) GenerateCurl(params CurlParams) (string, error) {
+	vars, err := e.mergeVariables(params.Environment, params.Variables)
+	if err != nil {
+		return "", err
+	}
+	expander := variables.NewIsolated()
+	expander.SetAll(vars)
+
+	fields := make([]config.FormField, len(params.FormFields))
+	for i, f := range params.FormFields {
+		f.Value = expander.Expand(f.Value)
+		f.FileName = expander.Expand(f.FileName)
+		fields[i] = f
+	}
+	return curl.Generate(curl.Request{
+		Method:     params.Method,
+		URL:        expander.Expand(params.URL),
+		Headers:    expander.ExpandHeadersReport(params.Headers, nil),
+		Body:       expander.Expand(params.Body),
+		BodyFormat: params.BodyFormat,
+		FormFields: fields,
+	})
 }
 
 // withUndefined appends the undefined-variable note to err, since the

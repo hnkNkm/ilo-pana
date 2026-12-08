@@ -178,6 +178,9 @@ export namespace curl {
 	    url: string;
 	    headers?: Record<string, string>;
 	    body?: string;
+	    bodyFormat?: string;
+	    formFields?: config.FormField[];
+	    warnings?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new Request(source);
@@ -189,7 +192,28 @@ export namespace curl {
 	        this.url = source["url"];
 	        this.headers = source["headers"];
 	        this.body = source["body"];
+	        this.bodyFormat = source["bodyFormat"];
+	        this.formFields = this.convertValues(source["formFields"], config.FormField);
+	        this.warnings = source["warnings"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }
@@ -237,29 +261,6 @@ export namespace environment {
 
 }
 
-export namespace main {
-	
-	export class CurlParams {
-	    Method: string;
-	    URL: string;
-	    Headers: Record<string, string>;
-	    Body: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new CurlParams(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.Method = source["Method"];
-	        this.URL = source["URL"];
-	        this.Headers = source["Headers"];
-	        this.Body = source["Body"];
-	    }
-	}
-
-}
-
 export namespace response {
 	
 	export class ResponseData {
@@ -289,18 +290,62 @@ export namespace response {
 
 export namespace service {
 	
+	export class CurlParams {
+	    method: string;
+	    url: string;
+	    headers: Record<string, string>;
+	    body: string;
+	    bodyFormat: string;
+	    formFields: config.FormField[];
+	    environment: string;
+	    variables: Record<string, string>;
+	
+	    static createFrom(source: any = {}) {
+	        return new CurlParams(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.method = source["method"];
+	        this.url = source["url"];
+	        this.headers = source["headers"];
+	        this.body = source["body"];
+	        this.bodyFormat = source["bodyFormat"];
+	        this.formFields = this.convertValues(source["formFields"], config.FormField);
+	        this.environment = source["environment"];
+	        this.variables = source["variables"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class RequestParams {
-	    Method: string;
-	    URL: string;
-	    Body: string;
-	    BodyFormat: string;
-	    FormFields: config.FormField[];
-	    Headers: Record<string, string>;
-	    TimeoutMs: number;
-	    SessionName: string;
-	    SessionNew: boolean;
-	    Variables: Record<string, string>;
-	    Environment: string;
+	    method: string;
+	    url: string;
+	    body: string;
+	    bodyFormat: string;
+	    formFields: config.FormField[];
+	    headers: Record<string, string>;
+	    timeoutMs: number;
+	    sessionName: string;
+	    sessionNew: boolean;
+	    variables: Record<string, string>;
+	    environment: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new RequestParams(source);
@@ -308,17 +353,17 @@ export namespace service {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.Method = source["Method"];
-	        this.URL = source["URL"];
-	        this.Body = source["Body"];
-	        this.BodyFormat = source["BodyFormat"];
-	        this.FormFields = this.convertValues(source["FormFields"], config.FormField);
-	        this.Headers = source["Headers"];
-	        this.TimeoutMs = source["TimeoutMs"];
-	        this.SessionName = source["SessionName"];
-	        this.SessionNew = source["SessionNew"];
-	        this.Variables = source["Variables"];
-	        this.Environment = source["Environment"];
+	        this.method = source["method"];
+	        this.url = source["url"];
+	        this.body = source["body"];
+	        this.bodyFormat = source["bodyFormat"];
+	        this.formFields = this.convertValues(source["formFields"], config.FormField);
+	        this.headers = source["headers"];
+	        this.timeoutMs = source["timeoutMs"];
+	        this.sessionName = source["sessionName"];
+	        this.sessionNew = source["sessionNew"];
+	        this.variables = source["variables"];
+	        this.environment = source["environment"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

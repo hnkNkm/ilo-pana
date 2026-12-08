@@ -3,6 +3,7 @@ import {
 	DRAFT_VERSION,
 	deserializeDraft,
 	emptyDraft,
+	fromCurlRequest,
 	fromSavedRequest,
 	authSecretMissing,
 	maskSensitiveHeaders,
@@ -160,5 +161,35 @@ describe('collection conversion', () => {
 		]);
 		expect(restored.variables).toEqual([{ key: 'TOKEN', value: 'secret' }]);
 		expect(restored.body).toBe('{"name":"rex"}');
+	});
+});
+
+describe('fromCurlRequest', () => {
+	it('keeps a raw request as-is', () => {
+		const d = fromCurlRequest({ method: 'POST', url: 'https://e.com', headers: { A: '1' }, body: 'x' });
+		expect(d).toMatchObject({ method: 'POST', body: 'x', bodyFormat: 'raw', formFields: [] });
+	});
+
+	it('maps multipart parts to form fields; file parts have no content and need re-attaching', () => {
+		const d = fromCurlRequest({
+			method: 'POST',
+			url: 'https://e.com',
+			bodyFormat: 'multipart',
+			formFields: [
+				{ key: 'name', value: 'alice' },
+				{ key: 'avatar', isFile: true, fileName: 'a.png', contentType: 'image/png' },
+			],
+		});
+		expect(d.bodyFormat).toBe('form-data');
+		expect(d.formFields).toEqual([
+			{ key: 'name', value: 'alice', type: 'text', fileName: '', contentType: '', hasFile: false },
+			{ key: 'avatar', value: '', type: 'file', fileName: 'a.png', contentType: 'image/png', hasFile: true },
+		]);
+	});
+
+	it('maps urlencoded data', () => {
+		const d = fromCurlRequest({ method: 'POST', url: 'u', bodyFormat: 'urlencoded', formFields: [{ key: 'a', value: 'b' }] });
+		expect(d.bodyFormat).toBe('urlencoded');
+		expect(d.formFields[0]).toMatchObject({ key: 'a', value: 'b', type: 'text' });
 	});
 });

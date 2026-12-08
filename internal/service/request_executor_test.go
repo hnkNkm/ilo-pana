@@ -253,3 +253,101 @@ func TestRequestExecutor_ValidatesURLOnce(t *testing.T) {
 		t.Errorf("localhost warning printed %d times, want 1:\n%s", got, out)
 	}
 }
+
+func TestRequestExecutor_GenerateCurl(t *testing.T) {
+	ex, envs := newTestExecutor(t)
+	if err := envs.Save("dev", map[string]string{"HOST": "dev.example.com", "TOKEN": "env-token"}); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+
+	t.Run("resolves environment and request variables, request wins", func(t *testing.T) {
+		got, err := ex.GenerateCurl(CurlParams{
+			Method:      "POST",
+			URL:         "https://{{HOST}}/v1/{{ID}}",
+			Headers:     map[string]string{"Authorization": "Bearer {{TOKEN}}"},
+			Body:        `{"id":"{{ID}}"}`,
+			Environment: "dev",
+			Variables:   map[string]string{"ID": "7", "TOKEN": "request-token"},
+		})
+		if err != nil {
+			t.Fatalf("GenerateCurl() error = %v", err)
+		}
+		for _, want := range []string{"'https://dev.example.com/v1/7'", "Bearer request-token", `{"id":"7"}`} {
+			if !strings.Contains(got, want) {
+				t.Errorf("curl command lacks %q:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("undefined variables stay literal and the process environment is never read", func(t *testing.T) {
+		t.Setenv("ILO_PANA_TEST_SECRET", "s3cret")
+		got, err := ex.GenerateCurl(CurlParams{
+			Method: "GET",
+			URL:    "https://example.com/{{MISSING}}?k={{ILO_PANA_TEST_SECRET}}",
+		})
+		if err != nil {
+			t.Fatalf("GenerateCurl() error = %v", err)
+		}
+		if !strings.Contains(got, "{{MISSING}}") || !strings.Contains(got, "{{ILO_PANA_TEST_SECRET}}") {
+			t.Errorf("undefined variables should stay literal:\n%s", got)
+		}
+		if strings.Contains(got, "s3cret") {
+			t.Errorf("process environment leaked into the command:\n%s", got)
+		}
+	})
+
+	t.Run("form fields are expanded and rendered as multipart", func(t *testing.T) {
+		got, err := ex.GenerateCurl(CurlParams{
+			Method:     "POST",
+			URL:        "https://example.com/up",
+			BodyFormat: config.BodyFormatMultipart,
+			FormFields: []config.FormField{{Key: "name", Value: "{{WHO}}"}},
+			Variables:  map[string]string{"WHO": "alice"},
+		})
+		if err != nil {
+			t.Fatalf("GenerateCurl() error = %v", err)
+		}
+		if !strings.Contains(got, "-F 'name=alice'") {
+			t.Errorf("want -F field with expanded value:\n%s", got)
+		}
+	})
+
+	t.Run("the caller's fields are not modified", func(t *testing.T) {
+		fields := []config.FormField{{Key: "n", Value: "{{WHO}}"}}
+		_, err := ex.GenerateCurl(CurlParams{Method: "POST", URL: "https://e.com", BodyFormat: config.BodyFormatURLEncoded, FormFields: fields, Variables: map[string]string{"WHO": "x"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fields[0].Value != "{{WHO}}" {
+			t.Errorf("input field mutated: %q", fields[0].Value)
+		}
+	})
+
+	t.Run("unknown environment is an error", func(t *testing.T) {
+		if _, err := ex.GenerateCurl(CurlParams{Method: "GET", URL: "https://e.com", Environment: "nope"}); err == nil {
+			t.Error("GenerateCurl() with an unknown environment should fail")
+		}
+	})
+}
+
+// The Wails bridge sends camelCase keys; pin the JSON contract the frontend uses.
+func TestRequestParams_JSONKeys(t *testing.T) {
+	var p RequestParams
+	in := `{"method":"POST","url":"u","body":"b","bodyFormat":"multipart","formFields":[{"key":"k","value":"v","isFile":false,"fileName":"","fileContent":null,"contentType":""}],"headers":{"A":"1"},"timeoutMs":1500,"sessionName":"s","sessionNew":true,"variables":{"V":"1"},"environment":"dev"}`
+	if err := json.Unmarshal([]byte(in), &p); err != nil {
+		t.Fatalf("Unmarshal() error = %v", err)
+	}
+	if p.Method != "POST" || p.URL != "u" || p.Body != "b" || p.BodyFormat != config.BodyFormatMultipart ||
+		len(p.FormFields) != 1 || p.Headers["A"] != "1" || p.TimeoutMs != 1500 || p.SessionName != "s" ||
+		!p.SessionNew || p.Variables["V"] != "1" || p.Environment != "dev" {
+		t.Errorf("decoded params = %+v", p)
+	}
+
+	var c CurlParams
+	if err := json.Unmarshal([]byte(`{"method":"GET","url":"u","headers":{},"body":"","bodyFormat":"urlencoded","formFields":[],"environment":"e","variables":{"A":"b"}}`), &c); err != nil {
+		t.Fatalf("Unmarshal() error = %v", err)
+	}
+	if c.Method != "GET" || c.BodyFormat != config.BodyFormatURLEncoded || c.Environment != "e" || c.Variables["A"] != "b" {
+		t.Errorf("decoded curl params = %+v", c)
+	}
+}

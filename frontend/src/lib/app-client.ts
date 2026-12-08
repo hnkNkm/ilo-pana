@@ -20,7 +20,7 @@ import {
 	SaveEnvironment,
 	SaveRequest,
 } from '$wailsjs/go/main/App';
-import { assertion, collection, config, curl, environment, main, response, service } from '$wailsjs/go/models';
+import { assertion, collection, config, curl, environment, response, service } from '$wailsjs/go/models';
 
 export type ResponseData = response.ResponseData;
 export type Collection = collection.Collection;
@@ -51,9 +51,10 @@ export interface SendRequestInput {
 	environment: string;
 }
 
-/** Maps the editor's request input to the Wails DTO. */
-export function toRequestParams(input: SendRequestInput): service.RequestParams {
-	const formFields = input.formFields
+type FormFieldInput = SendRequestInput['formFields'][number];
+
+function toFormFields(fields: FormFieldInput[]): config.FormField[] {
+	return fields
 		.filter((f) => f.key.trim())
 		.map(
 			(f) =>
@@ -66,18 +67,26 @@ export function toRequestParams(input: SendRequestInput): service.RequestParams 
 					contentType: f.contentType,
 				})
 		);
+}
+
+function toBackendBodyFormat(format: SendRequestInput['bodyFormat']): string {
+	return format === 'raw' ? '' : format === 'form-data' ? 'multipart' : format;
+}
+
+/** Maps the editor's request input to the Wails DTO. */
+export function toRequestParams(input: SendRequestInput): service.RequestParams {
 	return new service.RequestParams({
-		Method: input.method,
-		URL: input.url,
-		Body: input.body,
-		BodyFormat: input.bodyFormat === 'raw' ? '' : input.bodyFormat === 'form-data' ? 'multipart' : input.bodyFormat,
-		FormFields: formFields,
-		Headers: input.headers,
-		TimeoutMs: input.timeoutSec * 1000,
-		SessionName: input.sessionName,
-		SessionNew: input.sessionNew,
-		Variables: input.variables,
-		Environment: input.environment,
+		method: input.method,
+		url: input.url,
+		body: input.body,
+		bodyFormat: toBackendBodyFormat(input.bodyFormat),
+		formFields: toFormFields(input.formFields),
+		headers: input.headers,
+		timeoutMs: input.timeoutSec * 1000,
+		sessionName: input.sessionName,
+		sessionNew: input.sessionNew,
+		variables: input.variables,
+		environment: input.environment,
 	});
 }
 
@@ -94,8 +103,22 @@ export function newAssertionRule(partial: { name?: string; kind: string; target?
 	return new assertion.Rule({ name: partial.name, kind: partial.kind, target: partial.target, expected: partial.expected });
 }
 
-export async function generateCurl(method: string, url: string, headers: Record<string, string>, body: string): Promise<string> {
-	return GenerateCurl(new main.CurlParams({ Method: method, URL: url, Headers: headers, Body: body }));
+/** Maps the editor's request input to the "Copy as cURL" DTO (variables are resolved by the backend). */
+export function toCurlParams(input: SendRequestInput): service.CurlParams {
+	return new service.CurlParams({
+		method: input.method,
+		url: input.url,
+		headers: input.headers,
+		body: input.body,
+		bodyFormat: toBackendBodyFormat(input.bodyFormat),
+		formFields: toFormFields(input.formFields),
+		environment: input.environment,
+		variables: input.variables,
+	});
+}
+
+export async function generateCurl(input: SendRequestInput): Promise<string> {
+	return GenerateCurl(toCurlParams(input));
 }
 
 export async function importCurl(cmd: string): Promise<CurlRequest> {

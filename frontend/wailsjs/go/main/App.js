@@ -22,14 +22,6 @@ export function ExecuteRequest(arg1) {
   return window['go']['main']['App']['ExecuteRequest'](arg1);
 }
 
-export function ExecuteRequestSimple(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['ExecuteRequestSimple'](arg1, arg2, arg3, arg4);
-}
-
-export function ExecuteRequestWithTimeout(arg1, arg2, arg3, arg4, arg5) {
-  return window['go']['main']['App']['ExecuteRequestWithTimeout'](arg1, arg2, arg3, arg4, arg5);
-}
-
 export function ExportCollection(arg1) {
   return window['go']['main']['App']['ExportCollection'](arg1);
 }
@@ -44,10 +36,6 @@ export function GetCollection(arg1) {
 
 export function GetEnvironment(arg1) {
   return window['go']['main']['App']['GetEnvironment'](arg1);
-}
-
-export function Greet(arg1) {
-  return window['go']['main']['App']['Greet'](arg1);
 }
 
 export function ImportCollection(arg1) {

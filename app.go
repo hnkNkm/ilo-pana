@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 
 	"ilo-pana/internal/assertion"
 	"ilo-pana/internal/collection"
@@ -42,36 +41,9 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 }
 
-// Greet returns a greeting for the given name
-func (a *App) Greet(name string) string {
-	return fmt.Sprintf("Hello %s, It's show time!", name)
-}
-
 // ExecuteRequest executes an HTTP request and returns structured response data for GUI
 func (a *App) ExecuteRequest(params service.RequestParams) (*response.ResponseData, error) {
 	return a.executor.Execute(params)
-}
-
-// ExecuteRequestSimple is a simpler signature for Wails binding (method, url, body, headers)
-func (a *App) ExecuteRequestSimple(method, url, body string, headers map[string]string) (*response.ResponseData, error) {
-	return a.ExecuteRequest(service.RequestParams{
-		Method:    method,
-		URL:       url,
-		Body:      body,
-		Headers:   headers,
-		TimeoutMs: 30000, // Default 30 seconds
-	})
-}
-
-// ExecuteRequestWithTimeout allows frontend to specify a custom timeout
-func (a *App) ExecuteRequestWithTimeout(method, url, body string, headers map[string]string, timeoutMs int) (*response.ResponseData, error) {
-	return a.ExecuteRequest(service.RequestParams{
-		Method:    method,
-		URL:       url,
-		Body:      body,
-		Headers:   headers,
-		TimeoutMs: timeoutMs,
-	})
 }
 
 // SaveRequest upserts a request into the named collection, creating it if needed.
@@ -142,26 +114,18 @@ func (a *App) EvaluateAssertions(data *response.ResponseData, rules []assertion.
 	return assertion.Evaluate(data, rules)
 }
 
-// CurlParams holds the current request state for curl generation.
-type CurlParams struct {
-	Method  string
-	URL     string
-	Headers map[string]string
-	Body    string
+// GenerateCurl renders the current request as a curl command, resolving
+// {{VAR}} from the selected environment and the request variables.
+func (a *App) GenerateCurl(params service.CurlParams) (string, error) {
+	return a.executor.GenerateCurl(params)
 }
 
-// GenerateCurl renders the current request as a curl command.
-func (a *App) GenerateCurl(params CurlParams) (string, error) {
-	return curl.Generate(curl.Request{
-		Method:  params.Method,
-		URL:     params.URL,
-		Headers: params.Headers,
-		Body:    params.Body,
-	})
-}
-
-// ImportCurl parses a curl command and returns the reconstructed request.
+// ImportCurl parses a curl command and returns the reconstructed request, or
+// nil and an error when the command cannot be parsed.
 func (a *App) ImportCurl(command string) (*curl.Request, error) {
 	req, err := curl.Parse(command)
-	return &req, err
+	if err != nil {
+		return nil, err
+	}
+	return &req, nil
 }

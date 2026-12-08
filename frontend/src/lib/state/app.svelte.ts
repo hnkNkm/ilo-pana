@@ -109,7 +109,7 @@ export class AppState {
 	async copyAsCurl() {
 		const req = this.req;
 		try {
-			const cmd = await generateCurl(req.method, req.url, req.requestHeaders, req.sentPayload.body);
+			const cmd = await generateCurl(req.toRequestInput());
 			await navigator.clipboard.writeText(cmd);
 			notify.success('cURL command copied to clipboard');
 		} catch (e) {
@@ -256,9 +256,10 @@ export class AppState {
 
 	importCurlFromClipboard() {
 		return this.runCollectionAction(async () => {
-			const { draft, message } = await importCurlCommand(await navigator.clipboard.readText());
+			const { draft, message, warnings } = await importCurlCommand(await navigator.clipboard.readText());
 			if (!(await this.confirmDiscard())) return false;
 			this.load(draft);
+			if (warnings.length > 0) notify.warning(`${warnings.length === 1 ? 'Note' : 'Notes'}: ${warnings.join(' · ')}`);
 			return message;
 		});
 	}

@@ -218,6 +218,35 @@ export function fromSavedRequest(req: SavedRequestLike): RequestDraft {
 	return draft;
 }
 
+/** What curl import returns: a request plus form data and notes about ignored options. */
+export interface CurlRequestLike extends SavedRequestLike {
+	/** "", "multipart" or "urlencoded". */
+	bodyFormat?: string;
+	formFields?: Array<{ key: string; value?: string; isFile?: boolean; fileName?: string; contentType?: string }>;
+	warnings?: string[];
+}
+
+/**
+ * Builds a draft from an imported curl command. Form data becomes form
+ * fields; file parts carry no content, so the editor asks for them to be
+ * re-attached.
+ */
+export function fromCurlRequest(req: CurlRequestLike): RequestDraft {
+	const draft = fromSavedRequest(req);
+	if (req.bodyFormat === 'multipart' || req.bodyFormat === 'urlencoded') {
+		draft.bodyFormat = req.bodyFormat === 'multipart' ? 'form-data' : 'urlencoded';
+		draft.formFields = (req.formFields ?? []).map((f) => ({
+			key: f.key,
+			value: f.value ?? '',
+			type: f.isFile ? 'file' : 'text',
+			fileName: f.fileName ?? '',
+			contentType: f.contentType ?? '',
+			hasFile: f.isFile === true,
+		}));
+	}
+	return draft;
+}
+
 /** Maps a draft to the subset a collection entry stores. */
 export function toSavedRequest(name: string, draft: RequestDraft): SavedRequestLike {
 	const headers: Record<string, string> = {};

@@ -3,7 +3,7 @@
 // are thrown for the caller to surface.
 
 import { importCollection, importCurl, importOpenAPI, newSavedRequest, saveRequest } from './app-client';
-import { fromSavedRequest, toSavedRequest, type RequestDraft } from './request-draft';
+import { fromCurlRequest, toSavedRequest, type RequestDraft } from './request-draft';
 
 /** Saves a draft as a named request in a collection (created on demand). */
 export async function saveDraftToCollection(collectionName: string, requestName: string, draft: RequestDraft): Promise<string> {
@@ -21,10 +21,10 @@ export async function importCollectionJson(json: string): Promise<string> {
 	return 'Collection imported from clipboard.';
 }
 
-/** Parses a curl command into a draft. */
-export async function importCurlCommand(command: string): Promise<{ draft: RequestDraft; message: string }> {
+/** Parses a curl command into a draft; `warnings` lists options that could not be imported. */
+export async function importCurlCommand(command: string): Promise<{ draft: RequestDraft; message: string; warnings: string[] }> {
 	const req = await importCurl(command);
-	return { draft: fromSavedRequest(req), message: `Imported ${req.method} ${req.url} from cURL.` };
+	return { draft: fromCurlRequest(req), message: `Imported ${req.method} ${req.url} from cURL.`, warnings: req.warnings ?? [] };
 }
 
 /** Imports the endpoints of an OpenAPI/Swagger document into a collection. */

@@ -3,7 +3,6 @@
 import {response} from '../models';
 import {assertion} from '../models';
 import {service} from '../models';
-import {main} from '../models';
 import {collection} from '../models';
 import {environment} from '../models';
 import {curl} from '../models';
@@ -18,19 +17,13 @@ export function EvaluateAssertions(arg1:response.ResponseData,arg2:Array<asserti
 
 export function ExecuteRequest(arg1:service.RequestParams):Promise<response.ResponseData>;
 
-export function ExecuteRequestSimple(arg1:string,arg2:string,arg3:string,arg4:Record<string, string>):Promise<response.ResponseData>;
-
-export function ExecuteRequestWithTimeout(arg1:string,arg2:string,arg3:string,arg4:Record<string, string>,arg5:number):Promise<response.ResponseData>;
-
 export function ExportCollection(arg1:string):Promise<string>;
 
-export function GenerateCurl(arg1:main.CurlParams):Promise<string>;
+export function GenerateCurl(arg1:service.CurlParams):Promise<string>;
 
 export function GetCollection(arg1:string):Promise<collection.Collection>;
 
 export function GetEnvironment(arg1:string):Promise<environment.Environment>;
-
-export function Greet(arg1:string):Promise<string>;
 
 export function ImportCollection(arg1:string):Promise<void>;
 
