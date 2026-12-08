@@ -29,6 +29,7 @@ import {
 	addHistoryEntry,
 	clearHistory,
 	loadHistory,
+	removeHistoryEntry,
 	saveHistory,
 	type HistoryEntry,
 	type HistoryOutcome,
@@ -211,6 +212,12 @@ export class AppState {
 	async restoreHistory(entry: HistoryEntry) {
 		if (!(await this.confirmDiscard())) return;
 		this.load(entry);
+	}
+
+	/** Removes one request from the history. */
+	deleteHistoryEntry(entry: HistoryEntry) {
+		this.history = removeHistoryEntry(this.history, entry);
+		saveHistory(this.history, storage);
 	}
 
 	async clearHistory() {

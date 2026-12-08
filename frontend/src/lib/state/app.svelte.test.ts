@@ -561,3 +561,16 @@ describe('variables for previews and completion', () => {
 		expect(app.environmentVariables).toEqual({ F: '1' });
 	});
 });
+
+describe('history entries', () => {
+	it('deleteHistoryEntry removes one request and keeps the rest', async () => {
+		sendRequest.mockResolvedValue(response());
+		req.url = 'https://e.com/one';
+		await app.send();
+		req.url = 'https://e.com/two';
+		await app.send();
+		expect(app.history.map((h) => h.url)).toEqual(['https://e.com/two', 'https://e.com/one']);
+		app.deleteHistoryEntry(app.history[0]);
+		expect(app.history.map((h) => h.url)).toEqual(['https://e.com/one']);
+	});
+});

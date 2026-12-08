@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { addHistoryEntry, clearHistory, HISTORY_KEY, loadHistory, saveHistory, type HistoryEntry } from './history';
+import {
+	addHistoryEntry,
+	clearHistory,
+	filterHistory,
+	groupHistoryByDay,
+	HISTORY_KEY,
+	loadHistory,
+	removeHistoryEntry,
+	saveHistory,
+	type HistoryEntry,
+} from './history';
 import { DRAFT_VERSION, emptyDraft, type RequestDraft } from './request-draft';
 
 function createStorage(initial: Record<string, string> = {}): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
@@ -130,15 +140,6 @@ describe('addHistoryEntry', () => {
 		expect(second).toHaveLength(1);
 		expect(second[0].timestamp).toBe(2);
 	});
-
-	it('caps the list at 10 entries', () => {
-		let entries: HistoryEntry[] = [];
-		for (let i = 0; i < 12; i++) {
-			entries = addHistoryEntry(entries, draft({ url: `https://a.example/${i}` }), i);
-		}
-		expect(entries).toHaveLength(10);
-		expect(entries[0].url).toBe('https://a.example/11');
-	});
 });
 
 describe('saveHistory / clearHistory', () => {
@@ -170,5 +171,103 @@ describe('saveHistory / clearHistory', () => {
 		expect(loadHistory(failing)).toEqual([]);
 		expect(() => saveHistory([], failing)).not.toThrow();
 		expect(() => clearHistory(failing)).not.toThrow();
+	});
+});
+
+describe('history size', () => {
+	it('keeps the 50 most recent requests', () => {
+		let entries: HistoryEntry[] = [];
+		for (let i = 0; i < 60; i++) entries = addHistoryEntry(entries, draft({ url: `https://e.com/${i}` }), i + 1);
+		expect(entries).toHaveLength(50);
+		expect(entries[0].url).toBe('https://e.com/59');
+		expect(entries[49].url).toBe('https://e.com/10');
+	});
+});
+
+function entry(method: string, url: string, timestamp: number, status?: number | 'error' | 'cancelled'): HistoryEntry {
+	return { ...draft({ method, url }), timestamp, ...(status === undefined ? {} : { outcome: { status, elapsedMs: 5 } }) };
+}
+
+describe('removeHistoryEntry', () => {
+	it('drops only the entry for that method and URL', () => {
+		const list = [entry('GET', 'https://a', 3), entry('POST', 'https://a', 2), entry('GET', 'https://b', 1)];
+		expect(removeHistoryEntry(list, list[0]).map((e) => `${e.method} ${e.url}`)).toEqual(['POST https://a', 'GET https://b']);
+	});
+});
+
+describe('filterHistory', () => {
+	const list = [
+		entry('GET', 'https://api.example.com/pets', 5, 200),
+		entry('POST', 'https://api.example.com/pets', 4, 404),
+		entry('DELETE', 'https://other.test/x', 3, 'error'),
+		entry('GET', 'https://other.test/y', 2, 'cancelled'),
+		entry('GET', 'https://old.test/z', 1),
+	];
+	const urls = (f: string) => filterHistory(list, f).map((e) => e.url.replace('https://', ''));
+
+	it('returns everything for an empty filter', () => {
+		expect(filterHistory(list, '')).toBe(list);
+		expect(filterHistory(list, '   ')).toBe(list);
+	});
+
+	it('matches method, URL and status, case-insensitively', () => {
+		expect(urls('post')).toEqual(['api.example.com/pets']);
+		expect(urls('OTHER.test')).toEqual(['other.test/x', 'other.test/y']);
+		expect(urls('404')).toEqual(['api.example.com/pets']);
+		expect(urls('error')).toEqual(['other.test/x']);
+		expect(urls('cancelled')).toEqual(['other.test/y']);
+	});
+
+	it('matches status classes', () => {
+		expect(urls('2xx')).toEqual(['api.example.com/pets']);
+		expect(urls('4xx')).toEqual(['api.example.com/pets']);
+		expect(urls('5xx')).toEqual([]);
+	});
+
+	it('requires every word to match, in any field', () => {
+		expect(urls('get other')).toEqual(['other.test/y']);
+		expect(urls('get 200')).toEqual(['api.example.com/pets']);
+		expect(urls('nothing')).toEqual([]);
+	});
+
+	it('entries recorded without an outcome still match by method and URL', () => {
+		expect(urls('old')).toEqual(['old.test/z']);
+		expect(urls('200 old')).toEqual([]);
+	});
+});
+
+describe('groupHistoryByDay', () => {
+	const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
+	const now = at(2026, 12, 8, 15);
+	const label = (d: Date, withYear: boolean) => `${d.getMonth() + 1}/${d.getDate()}${withYear ? `/${d.getFullYear()}` : ''}`;
+
+	it('groups by local day, names today and yesterday and keeps the order', () => {
+		const list = [
+			entry('GET', 'https://a', at(2026, 12, 8, 14)),
+			entry('GET', 'https://b', at(2026, 12, 8, 9)),
+			entry('GET', 'https://c', at(2026, 12, 7, 23)),
+			entry('GET', 'https://d', at(2026, 12, 1)),
+			entry('GET', 'https://e', at(2025, 11, 30)),
+		];
+		const days = groupHistoryByDay(list, now, label);
+		expect(days.map((d) => [d.label, d.entries.map((e) => e.url.slice(8))])).toEqual([
+			['Today', ['a', 'b']],
+			['Yesterday', ['c']],
+			['12/1', ['d']],
+			['11/30/2025', ['e']],
+		]);
+		expect(days[0].key).toBe('2026-12-08');
+	});
+
+	it('puts entries without a recorded time in a final Earlier group', () => {
+		const days = groupHistoryByDay([entry('GET', 'https://a', 0), entry('GET', 'https://b', at(2026, 12, 8))], now, label);
+		expect(days.map((d) => d.label)).toEqual(['Today', 'Earlier']);
+		expect(groupHistoryByDay([], now)).toEqual([]);
+	});
+
+	it('uses a readable default label for older days', () => {
+		const [day] = groupHistoryByDay([entry('GET', 'https://a', at(2026, 6, 1))], now);
+		expect(day.label).toMatch(/Jun|1/);
+		expect(day.label).not.toBe('Today');
 	});
 });
