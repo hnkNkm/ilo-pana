@@ -2,8 +2,10 @@
 package commands
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"ilo-pana/internal/session"
@@ -42,39 +44,47 @@ func sessionHelp() {
 	fmt.Println()
 	fmt.Println("Options:")
 	fmt.Println("  -v, --verbose    Show full session details (unmask values)")
-	fmt.Println("  -f, --force      Skip confirmation prompt (session clear only)")
+	fmt.Println("  -f, -y, --force  Skip confirmation prompt (session clear only)")
+	fmt.Println()
+	fmt.Println("Options must come before the session name.")
 }
 
 func sessionList(args []string) {
 	fs := flag.NewFlagSet("session list", flag.ExitOnError)
 	fs.Parse(args)
 
-	storage := session.NewFileStorage("")
-	sessions, err := storage.List()
-	if err != nil {
+	if err := listSessions(os.Stdout, session.NewFileStorage("")); err != nil {
 		fmt.Fprintf(os.Stderr, "Error listing sessions: %v\n", err)
 		os.Exit(1)
 	}
+}
 
-	if len(sessions) == 0 {
-		fmt.Println("No sessions found")
-		return
+// listSessions prints every stored session with a short summary. Sessions
+// that cannot be read are listed with the reason instead of aborting.
+func listSessions(w io.Writer, storage *session.FileStorage) error {
+	sessions, err := storage.List()
+	if err != nil {
+		return err
 	}
 
-	fmt.Println("Available sessions:")
+	if len(sessions) == 0 {
+		fmt.Fprintln(w, "No sessions found")
+		return nil
+	}
+
+	fmt.Fprintln(w, "Available sessions:")
 	for _, name := range sessions {
 		// Load session to get basic info
 		sess, err := storage.Load(name)
 		if err != nil {
-			fmt.Printf("  %s (error loading)\n", name)
+			fmt.Fprintf(w, "  %s (error: %v)\n", name, err)
 			continue
 		}
 
-		cookieCount := len(sess.Cookies)
-		headerCount := len(sess.Headers)
-		fmt.Printf("  %s (cookies: %d, headers: %d, updated: %s)\n",
-			name, cookieCount, headerCount, sess.Updated.Format("2006-01-02 15:04"))
+		fmt.Fprintf(w, "  %s (cookies: %d, headers: %d, updated: %s)\n",
+			name, len(sess.Cookies), len(sess.Headers), sess.Updated.Format("2006-01-02 15:04"))
 	}
+	return nil
 }
 
 func sessionShow(args []string) {
@@ -90,33 +100,24 @@ func sessionShow(args []string) {
 	}
 
 	name := fs.Arg(0)
-	isVerbose := *verbose || *verboseLong
-
-	storage := session.NewFileStorage("")
-	sess, err := storage.Load(name)
+	sess, err := session.NewFileStorage("").Load(name)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error loading session %q: %v\n", name, err)
 		os.Exit(1)
 	}
 
-	session.ShowSession(os.Stdout, sess, isVerbose)
+	session.ShowSession(os.Stdout, sess, *verbose || *verboseLong)
 }
 
 func sessionClear(args []string) {
-	fs := flag.NewFlagSet("session clear", flag.ExitOnError)
-	force := fs.Bool("force", false, "Skip confirmation prompt")
-	forceShort := fs.Bool("y", false, "Skip confirmation prompt (alias for --force)")
-	fs.Parse(args)
-
-	if fs.NArg() < 1 {
-		fmt.Fprintf(os.Stderr, "Error: session name required\n")
-		fmt.Fprintf(os.Stderr, "Usage: ilo-pana session clear <name> [--force]\n")
+	name, force, err := parseClearArgs(args, os.Stderr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Usage: ilo-pana session clear [-f|-y|--force] <name>\n")
 		os.Exit(1)
 	}
 
-	name := fs.Arg(0)
-
-	if !confirmClear(name, *force || *forceShort) {
+	if !confirmClear(name, force) {
 		fmt.Println("Cancelled")
 		return
 	}
@@ -128,6 +129,23 @@ func sessionClear(args []string) {
 	}
 
 	fmt.Printf("Session %q cleared\n", name)
+}
+
+// parseClearArgs parses `session clear` arguments. Options must precede the
+// session name (the flag package stops at the first non-flag).
+func parseClearArgs(args []string, output io.Writer) (name string, force bool, err error) {
+	fs := flag.NewFlagSet("session clear", flag.ContinueOnError)
+	fs.SetOutput(output)
+	long := fs.Bool("force", false, "Skip confirmation prompt")
+	y := fs.Bool("y", false, "Skip confirmation prompt (alias for --force)")
+	f := fs.Bool("f", false, "Skip confirmation prompt (alias for --force)")
+	if err := fs.Parse(args); err != nil {
+		return "", false, err
+	}
+	if fs.NArg() < 1 {
+		return "", false, errors.New("session name required")
+	}
+	return fs.Arg(0), *long || *y || *f, nil
 }
 
 // confirmClear asks for confirmation before clearing a session unless forced.
