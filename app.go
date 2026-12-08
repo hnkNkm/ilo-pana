@@ -41,9 +41,20 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 }
 
-// ExecuteRequest executes an HTTP request and returns structured response data for GUI
+// ExecuteRequest executes an HTTP request and returns structured response data
+// for the GUI. A request with a RequestID can be aborted with CancelRequest.
 func (a *App) ExecuteRequest(params service.RequestParams) (*response.ResponseData, error) {
-	return a.executor.Execute(params)
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return a.executor.Execute(ctx, params)
+}
+
+// CancelRequest aborts the in-flight request started with the given
+// RequestID. It reports whether such a request was running.
+func (a *App) CancelRequest(requestID string) bool {
+	return a.executor.Cancel(requestID)
 }
 
 // SaveRequest upserts a request into the named collection, creating it if needed.

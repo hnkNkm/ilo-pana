@@ -346,6 +346,7 @@ export namespace service {
 	    sessionNew: boolean;
 	    variables: Record<string, string>;
 	    environment: string;
+	    requestId: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new RequestParams(source);
@@ -364,6 +365,7 @@ export namespace service {
 	        this.sessionNew = source["sessionNew"];
 	        this.variables = source["variables"];
 	        this.environment = source["environment"];
+	        this.requestId = source["requestId"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

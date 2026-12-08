@@ -1,8 +1,11 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"ilo-pana/internal/client"
@@ -26,6 +29,8 @@ type RequestParams struct {
 	SessionNew  bool               `json:"sessionNew"`
 	Variables   map[string]string  `json:"variables"`
 	Environment string             `json:"environment"` // Name of the selected environment, "" for none
+	// RequestID identifies the request so it can be cancelled with Cancel; optional.
+	RequestID string `json:"requestId"`
 }
 
 // RequestExecutor executes HTTP requests with environment and
@@ -36,6 +41,46 @@ type RequestExecutor struct {
 	// SessionDir overrides the session directory (default
 	// ~/.ilo-pana/sessions). Tests set it to stay out of the home dir.
 	SessionDir string
+
+	mu       sync.Mutex
+	inflight map[string]context.CancelFunc
+}
+
+// ErrRequestCancelled is returned by Execute when the request was cancelled.
+// Its message is matched by the frontend ("request cancelled").
+var ErrRequestCancelled = errors.New("request cancelled")
+
+// track registers a cancellable request under id. The returned release func
+// unregisters it and must be called when the request is done.
+func (e *RequestExecutor) track(ctx context.Context, id string) (context.Context, func(), error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, busy := e.inflight[id]; busy {
+		return nil, nil, fmt.Errorf("request id %q is already in use", id)
+	}
+	if e.inflight == nil {
+		e.inflight = make(map[string]context.CancelFunc)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	e.inflight[id] = cancel
+	return ctx, func() {
+		e.mu.Lock()
+		delete(e.inflight, id)
+		e.mu.Unlock()
+		cancel()
+	}, nil
+}
+
+// Cancel aborts the in-flight request registered under id. It reports whether
+// such a request was running.
+func (e *RequestExecutor) Cancel(id string) bool {
+	e.mu.Lock()
+	cancel, ok := e.inflight[id]
+	e.mu.Unlock()
+	if ok {
+		cancel()
+	}
+	return ok
 }
 
 // NewRequestExecutor creates an executor backed by the given
@@ -45,8 +90,18 @@ func NewRequestExecutor(environments *EnvironmentService) *RequestExecutor {
 }
 
 // Execute executes the request described by params and returns structured
-// response data for the GUI.
-func (e *RequestExecutor) Execute(params RequestParams) (*response.ResponseData, error) {
+// response data for the GUI. Cancelling ctx, or calling Cancel with
+// params.RequestID, aborts the request with ErrRequestCancelled.
+func (e *RequestExecutor) Execute(ctx context.Context, params RequestParams) (*response.ResponseData, error) {
+	if params.RequestID != "" {
+		var release func()
+		var err error
+		ctx, release, err = e.track(ctx, params.RequestID)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	method := strings.ToUpper(params.Method)
 
 	vars, err := e.mergeVariables(params.Environment, params.Variables)
@@ -115,8 +170,11 @@ func (e *RequestExecutor) Execute(params RequestParams) (*response.ResponseData,
 		return nil, withUndefined(fmt.Errorf("failed to create client: %w", err), &undefined)
 	}
 
-	data, err := c.ExecuteForGUI()
+	data, err := c.ExecuteForGUIContext(ctx)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return nil, ErrRequestCancelled
+		}
 		return nil, withUndefined(err, &undefined)
 	}
 	if warning := undefined.Warning(); warning != "" {

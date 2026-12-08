@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"ilo-pana/internal/config"
 )
@@ -28,7 +30,7 @@ func TestRequestExecutor_BasicExecution(t *testing.T) {
 	defer server.Close()
 
 	ex, _ := newTestExecutor(t)
-	result, err := ex.Execute(RequestParams{Method: "get", URL: server.URL, TimeoutMs: 5000})
+	result, err := ex.Execute(context.Background(), RequestParams{Method: "get", URL: server.URL, TimeoutMs: 5000})
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -58,7 +60,7 @@ func TestRequestExecutor_EnvironmentMergeAndOverride(t *testing.T) {
 		t.Fatalf("Save() error = %v", err)
 	}
 
-	result, err := ex.Execute(RequestParams{
+	result, err := ex.Execute(context.Background(), RequestParams{
 		Method:      "GET",
 		URL:         "{{BASE}}/env/{{ID}}",
 		Headers:     map[string]string{"X-Mode": "{{MODE}}"},
@@ -86,7 +88,7 @@ func TestRequestExecutor_EnvironmentMergeAndOverride(t *testing.T) {
 
 func TestRequestExecutor_MissingEnvironment(t *testing.T) {
 	ex, _ := newTestExecutor(t)
-	_, err := ex.Execute(RequestParams{
+	_, err := ex.Execute(context.Background(), RequestParams{
 		Method:      "GET",
 		URL:         "http://example.com",
 		TimeoutMs:   5000,
@@ -105,7 +107,7 @@ func TestRequestExecutor_EnvironmentLoadFailure(t *testing.T) {
 	envs := NewEnvironmentService(&failingEnvironmentStorage{err: boom}, fixedClock(clockT1))
 	ex := NewRequestExecutor(envs)
 
-	_, err := ex.Execute(RequestParams{
+	_, err := ex.Execute(context.Background(), RequestParams{
 		Method:      "GET",
 		URL:         "http://example.com",
 		TimeoutMs:   5000,
@@ -118,7 +120,7 @@ func TestRequestExecutor_EnvironmentLoadFailure(t *testing.T) {
 
 func TestRequestExecutor_InvalidURL(t *testing.T) {
 	ex, _ := newTestExecutor(t)
-	_, err := ex.Execute(RequestParams{Method: "GET", URL: "not-a-url", TimeoutMs: 5000})
+	_, err := ex.Execute(context.Background(), RequestParams{Method: "GET", URL: "not-a-url", TimeoutMs: 5000})
 	if err == nil || !strings.Contains(err.Error(), "invalid URL") {
 		t.Errorf("Execute() error = %v, want invalid URL", err)
 	}
@@ -137,7 +139,7 @@ func TestRequestExecutor_SessionNewResetsStoredCookies(t *testing.T) {
 	ex.SessionDir = filepath.Join(t.TempDir(), "sessions")
 	run := func(path string, reset bool) string {
 		t.Helper()
-		res, err := ex.Execute(RequestParams{Method: "GET", URL: server.URL + path, TimeoutMs: 5000, SessionName: "gui", SessionNew: reset})
+		res, err := ex.Execute(context.Background(), RequestParams{Method: "GET", URL: server.URL + path, TimeoutMs: 5000, SessionName: "gui", SessionNew: reset})
 		if err != nil {
 			t.Fatalf("Execute(%s) error = %v", path, err)
 		}
@@ -175,7 +177,7 @@ func TestRequestExecutor_DoesNotExpandProcessEnvironment(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ex, _ := newTestExecutor(t)
-			result, err := ex.Execute(RequestParams{
+			result, err := ex.Execute(context.Background(), RequestParams{
 				Method:    "POST",
 				URL:       server.URL + "/{{ILO_TEST_SECRET}}",
 				Headers:   map[string]string{"X-Leak": "{{ILO_TEST_SECRET}}"},
@@ -198,7 +200,7 @@ func TestRequestExecutor_DoesNotExpandProcessEnvironment(t *testing.T) {
 
 func TestRequestExecutor_UndefinedVariablesAppearInRequestErrors(t *testing.T) {
 	ex, _ := newTestExecutor(t)
-	_, err := ex.Execute(RequestParams{Method: "GET", URL: "{{BASE}}/x", TimeoutMs: 5000})
+	_, err := ex.Execute(context.Background(), RequestParams{Method: "GET", URL: "{{BASE}}/x", TimeoutMs: 5000})
 	if err == nil || !strings.Contains(err.Error(), "invalid URL") || !strings.Contains(err.Error(), "undefined variables: BASE") {
 		t.Errorf("Execute() error = %v, want invalid URL mentioning the undefined variable", err)
 	}
@@ -213,7 +215,7 @@ func TestRequestExecutor_DoesNotMutateCallerFormFields(t *testing.T) {
 
 	fields := []config.FormField{{Key: "k", Value: "{{V}}", FileName: "{{V}}.txt"}}
 	ex, _ := newTestExecutor(t)
-	result, err := ex.Execute(RequestParams{
+	result, err := ex.Execute(context.Background(), RequestParams{
 		Method: "POST", URL: server.URL, TimeoutMs: 5000,
 		BodyFormat: config.BodyFormatURLEncoded,
 		FormFields: fields,
@@ -242,7 +244,7 @@ func TestRequestExecutor_ValidatesURLOnce(t *testing.T) {
 	}
 	os.Stderr = w
 	ex, _ := newTestExecutor(t)
-	_, execErr := ex.Execute(RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 5000})
+	_, execErr := ex.Execute(context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 5000})
 	w.Close()
 	os.Stderr = old
 	out, _ := io.ReadAll(r)
@@ -349,5 +351,139 @@ func TestRequestParams_JSONKeys(t *testing.T) {
 	}
 	if c.Method != "GET" || c.BodyFormat != config.BodyFormatURLEncoded || c.Environment != "e" || c.Variables["A"] != "b" {
 		t.Errorf("decoded curl params = %+v", c)
+	}
+}
+
+// slowServer blocks every request until the test ends and signals when a
+// request has arrived.
+func slowServer(t *testing.T) (*httptest.Server, <-chan struct{}) {
+	t.Helper()
+	arrived := make(chan struct{}, 8)
+	done := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		select {
+		case <-done:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() {
+		close(done)
+		server.Close()
+	})
+	return server, arrived
+}
+
+func executeAsync(ex *RequestExecutor, ctx context.Context, params RequestParams) <-chan error {
+	out := make(chan error, 1)
+	go func() {
+		_, err := ex.Execute(ctx, params)
+		out <- err
+	}()
+	return out
+}
+
+func waitFor(t *testing.T, ch <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the request to reach the server")
+	}
+}
+
+func waitErr(t *testing.T, ch <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-ch:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("Execute did not return after cancellation")
+		return nil
+	}
+}
+
+func TestRequestExecutor_CancelAbortsInFlightRequest(t *testing.T) {
+	server, arrived := slowServer(t)
+	ex, _ := newTestExecutor(t)
+
+	result := executeAsync(ex, context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 30000, RequestID: "r1"})
+	waitFor(t, arrived)
+
+	if !ex.Cancel("r1") {
+		t.Fatal("Cancel() = false for a running request")
+	}
+	if err := waitErr(t, result); !errors.Is(err, ErrRequestCancelled) {
+		t.Fatalf("Execute() error = %v, want ErrRequestCancelled", err)
+	}
+	if err := ErrRequestCancelled; err.Error() != "request cancelled" {
+		t.Errorf("message = %q, the frontend matches \"request cancelled\"", err.Error())
+	}
+	if ex.Cancel("r1") {
+		t.Error("Cancel() = true after the request finished")
+	}
+}
+
+func TestRequestExecutor_CancelOnlyAffectsItsOwnRequest(t *testing.T) {
+	server, arrived := slowServer(t)
+	ex, _ := newTestExecutor(t)
+
+	a := executeAsync(ex, context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 30000, RequestID: "a"})
+	b := executeAsync(ex, context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 400, RequestID: "b"})
+	waitFor(t, arrived)
+	waitFor(t, arrived)
+
+	ex.Cancel("a")
+	if err := waitErr(t, a); !errors.Is(err, ErrRequestCancelled) {
+		t.Errorf("request a error = %v, want cancelled", err)
+	}
+	// b was not cancelled: it ends with its own timeout, not as cancelled.
+	if err := waitErr(t, b); err == nil || errors.Is(err, ErrRequestCancelled) {
+		t.Errorf("request b error = %v, want a timeout", err)
+	}
+}
+
+func TestRequestExecutor_ParentContextCancellation(t *testing.T) {
+	server, arrived := slowServer(t)
+	ex, _ := newTestExecutor(t)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	result := executeAsync(ex, ctx, RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 30000})
+	waitFor(t, arrived)
+	cancel()
+	if err := waitErr(t, result); !errors.Is(err, ErrRequestCancelled) {
+		t.Errorf("Execute() error = %v, want ErrRequestCancelled", err)
+	}
+}
+
+func TestRequestExecutor_TimeoutIsNotReportedAsCancelled(t *testing.T) {
+	server, _ := slowServer(t)
+	ex, _ := newTestExecutor(t)
+	_, err := ex.Execute(context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 100, RequestID: "t"})
+	if err == nil || errors.Is(err, ErrRequestCancelled) {
+		t.Errorf("Execute() error = %v, want a timeout error", err)
+	}
+	if ex.Cancel("t") {
+		t.Error("request id stays registered after a timeout")
+	}
+}
+
+func TestRequestExecutor_DuplicateRequestID(t *testing.T) {
+	server, arrived := slowServer(t)
+	ex, _ := newTestExecutor(t)
+
+	first := executeAsync(ex, context.Background(), RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 30000, RequestID: "dup"})
+	waitFor(t, arrived)
+	if _, err := ex.Execute(context.Background(), RequestParams{Method: "GET", URL: server.URL, RequestID: "dup"}); err == nil {
+		t.Error("a second request with the same id should be rejected")
+	}
+	ex.Cancel("dup")
+	waitErr(t, first)
+}
+
+func TestRequestExecutor_CancelUnknownID(t *testing.T) {
+	ex, _ := newTestExecutor(t)
+	if ex.Cancel("nope") {
+		t.Error("Cancel() = true for an unknown id")
 	}
 }

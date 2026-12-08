@@ -7,6 +7,8 @@ import {collection} from '../models';
 import {environment} from '../models';
 import {curl} from '../models';
 
+export function CancelRequest(arg1:string):Promise<boolean>;
+
 export function DeleteCollection(arg1:string):Promise<void>;
 
 export function DeleteEnvironment(arg1:string):Promise<void>;

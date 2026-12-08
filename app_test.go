@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"ilo-pana/internal/collection"
 	"ilo-pana/internal/config"
@@ -542,5 +543,49 @@ func TestGenerateCurl(t *testing.T) {
 	}
 	if !strings.Contains(got, "'https://dev.example.com/a'") {
 		t.Errorf("GenerateCurl() = %q, want resolved host", got)
+	}
+}
+
+func TestCancelRequest(t *testing.T) {
+	arrived := make(chan struct{}, 1)
+	done := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		select {
+		case <-done:
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	defer close(done)
+
+	app := newTestApp(t)
+	errc := make(chan error, 1)
+	go func() {
+		_, err := app.ExecuteRequest(service.RequestParams{Method: "GET", URL: server.URL, TimeoutMs: 30000, RequestID: "req-1"})
+		errc <- err
+	}()
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request never reached the server")
+	}
+
+	if !app.CancelRequest("req-1") {
+		t.Fatal("CancelRequest() = false for a running request")
+	}
+	select {
+	case err := <-errc:
+		if err == nil || err.Error() != "request cancelled" {
+			t.Errorf("ExecuteRequest() error = %v, want \"request cancelled\"", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ExecuteRequest did not return after CancelRequest")
+	}
+	if app.CancelRequest("req-1") {
+		t.Error("CancelRequest() = true after the request finished")
+	}
+	if app.CancelRequest("unknown") {
+		t.Error("CancelRequest() = true for an unknown id")
 	}
 }
