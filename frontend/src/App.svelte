@@ -17,6 +17,7 @@
 	} from '$lib/history';
 	import { fromSavedRequest, type RequestDraft } from '$lib/request-draft';
 	import { extractErrorMessage } from '$lib/format';
+	import { applyError, NO_RESULT, responseResult, type LastResult } from '$lib/response-state';
 	import {
 		deleteCollection,
 		deleteRequest,
@@ -34,13 +35,8 @@
 	let requestEditor = $state<RequestEditorHandle>();
 
 	// ---- Response state -----------------------------------------------------
-	let response = $state('');
-	let responseStatus = $state(0);
-	let responseHeaders = $state('');
-	let responseTime = $state(0);
+	let lastResult = $state<LastResult>(NO_RESULT);
 	let isLoading = $state(false);
-	let error = $state('');
-	let assertionResults = $state<AssertionResult[]>([]);
 
 	// ---- Shared state -------------------------------------------------------
 	let environmentName = $state(''); // selected environment ('' = none)
@@ -63,10 +59,7 @@
 
 	function restoreRequest(entry: HistoryEntry) {
 		requestEditor?.applyDraft(entry);
-		response = '';
-		responseStatus = 0;
-		responseHeaders = '';
-		error = '';
+		lastResult = NO_RESULT;
 	}
 
 	function onClearHistory() {
@@ -76,13 +69,7 @@
 
 	// ---- Response handling (from RequestEditor) -----------------------------
 	function onResponse(result: ResponseData, results: AssertionResult[]) {
-		responseStatus = result.statusCode;
-		responseTime = result.elapsedMs;
-		response = result.body || '(empty response body)';
-		responseHeaders = Object.entries(result.headers)
-			.map(([k, v]) => `${k}: ${v}`)
-			.join('\n');
-		assertionResults = results;
+		lastResult = responseResult(result, results);
 	}
 
 	// ---- Keyboard shortcuts -------------------------------------------------
@@ -133,10 +120,7 @@
 
 	function loadSavedRequest(c: Collection, req: SavedRequest) {
 		requestEditor?.applyDraft(fromSavedRequest(req));
-		response = '';
-		responseStatus = 0;
-		responseHeaders = '';
-		error = '';
+		lastResult = NO_RESULT;
 		collectionError = '';
 		collectionMessage = '';
 	}
@@ -213,7 +197,7 @@
 			{collectionMessage}
 			onresponse={onResponse}
 			onsent={recordHistory}
-			onerror={(m) => (error = m)}
+			onerror={(m) => (lastResult = applyError(lastResult, m))}
 			onrequeststate={(l) => (isLoading = l)}
 			oncollectionchanged={refreshCollections}
 			oncollectionstatus={(e, m) => {
@@ -249,7 +233,7 @@
 		/>
 
 		<!-- Response Section -->
-		<ResponseViewer {response} {responseStatus} {responseTime} {responseHeaders} {error} {assertionResults} />
+		<ResponseViewer result={lastResult} />
 	</div>
 </main>
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { btoaUtf8, escapeHtml, extractErrorMessage, formatBytes, formatJson, getStatusColor, methodColorClass } from './format';
+import { btoaUtf8, escapeHtml, extractErrorMessage, formatBytes, formatJson, utf8ByteLength, getStatusColor, methodColorClass } from './format';
 
 describe('escapeHtml', () => {
 	it('escapes &, < and >', () => {
@@ -72,5 +72,20 @@ describe('methodColorClass', () => {
 		expect(methodColorClass('DELETE')).toBe('text-red-600');
 		expect(methodColorClass('PATCH')).toBe('text-purple-600');
 		expect(methodColorClass('OPTIONS')).toBe('text-purple-600');
+	});
+});
+
+describe('utf8ByteLength', () => {
+	it('counts bytes, not UTF-16 characters', () => {
+		expect(utf8ByteLength('')).toBe(0);
+		expect(utf8ByteLength('abc')).toBe(3);
+		expect(utf8ByteLength('é')).toBe(2);
+		expect(utf8ByteLength('日本語')).toBe(9);
+		expect(utf8ByteLength('😀')).toBe(4);
+	});
+
+	it('matches TextEncoder, including lone surrogates', () => {
+		const samples = ['{"name":"ポケモン","emoji":"😀🎉"}', 'a\ud800b', '\udc00', 'x\ud83d', 'mixed é日😀\n'];
+		for (const s of samples) expect(utf8ByteLength(s)).toBe(new TextEncoder().encode(s).length);
 	});
 });

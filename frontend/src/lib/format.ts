@@ -37,6 +37,24 @@ export function formatBytes(bytes: number): string {
 	return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
+/**
+ * UTF-8 byte length of a string (what the server sent), without allocating an
+ * encoded copy. Lone surrogates count as U+FFFD (3 bytes), like TextEncoder.
+ */
+export function utf8ByteLength(s: string): number {
+	let bytes = 0;
+	for (let i = 0; i < s.length; i++) {
+		const c = s.charCodeAt(i);
+		if (c < 0x80) bytes += 1;
+		else if (c < 0x800) bytes += 2;
+		else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+			bytes += 4;
+			i++;
+		} else bytes += 3;
+	}
+	return bytes;
+}
+
 /** Tailwind badge classes for an HTTP status code. */
 export function getStatusColor(status: number): string {
 	if (status >= 200 && status < 300) return 'bg-gradient-to-r from-green-500 to-green-600 text-white font-bold';

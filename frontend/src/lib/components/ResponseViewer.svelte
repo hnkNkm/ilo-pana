@@ -7,24 +7,16 @@
 	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Copy, Download } from '@lucide/svelte/icons';
 	import JsonTree from '$lib/components/JsonTree.svelte';
-	import { formatBytes, formatJson, getStatusColor } from '$lib/format';
+	import { formatBytes, formatJson, getStatusColor, utf8ByteLength } from '$lib/format';
+	import { displayBody, type LastResult } from '$lib/response-state';
 	import type { AssertionResult } from '$lib/app-client';
 
-	let {
-		response,
-		responseStatus,
-		responseTime,
-		responseHeaders,
-		error,
-		assertionResults,
-	} = $props<{
-		response: string;
-		responseStatus: number;
-		responseTime: number;
-		responseHeaders: string;
-		error: string;
-		assertionResults: AssertionResult[];
-	}>();
+	let { result } = $props<{ result: LastResult }>();
+
+	const resp = $derived(result.kind === 'response' ? result : null);
+	// Raw body: copy, download and size use this, never the placeholder.
+	const response = $derived(resp?.body ?? '');
+	const assertionResults = $derived<AssertionResult[]>(resp?.assertionResults ?? []);
 
 	let responseViewMode = $state<'raw' | 'pretty' | 'tree'>('pretty');
 
@@ -64,13 +56,13 @@
 				</svg>
 				Response
 			</CardTitle>
-			{#if response}
+			{#if resp}
 				<div class="flex items-center gap-2">
-					<Badge class={responseStatus ? getStatusColor(responseStatus) : ''}>
-						{responseStatus || 'N/A'}
+					<Badge class={resp.statusCode ? getStatusColor(resp.statusCode) : ''}>
+						{resp.statusCode || 'N/A'}
 					</Badge>
-					<Badge variant="outline">{responseTime}ms</Badge>
-					<Badge variant="outline">{formatBytes(response.length)}</Badge>
+					<Badge variant="outline">{resp.elapsedMs}ms</Badge>
+					<Badge variant="outline">{formatBytes(utf8ByteLength(resp.body))}</Badge>
 					{#if assertionResults.length > 0}
 						<Badge
 							class={assertionPassedCount === assertionResults.length
@@ -101,11 +93,11 @@
 		</div>
 	</CardHeader>
 	<CardContent>
-		{#if error}
+		{#if result.kind === 'error'}
 			<Alert variant="destructive">
-				<AlertDescription>{error}</AlertDescription>
+				<AlertDescription>{result.message}</AlertDescription>
 			</Alert>
-		{:else if response}
+		{:else if resp}
 			<Tabs value="body" class="w-full">
 				<TabsList class="grid w-full grid-cols-3">
 					<TabsTrigger value="body">Body</TabsTrigger>
@@ -157,7 +149,7 @@
 							</ScrollArea>
 						{:else}
 							<ScrollArea class="h-[600px] w-full bg-gray-900" orientation="both">
-								<pre class="block w-full min-w-max p-4 text-left text-[12px] font-mono leading-[1.4] text-gray-200 whitespace-pre">{@html formatJson(response)}</pre>
+								<pre class="block w-full min-w-max p-4 text-left text-[12px] font-mono leading-[1.4] text-gray-200 whitespace-pre">{@html formatJson(displayBody(response))}</pre>
 							</ScrollArea>
 						{/if}
 					</div>
@@ -174,7 +166,7 @@
 							<span class="text-xs text-slate-400 font-mono">headers</span>
 						</div>
 						<ScrollArea class="h-[600px] w-full bg-gray-900" orientation="both">
-							<pre class="block w-full min-w-max p-6 text-left text-[14px] font-mono text-cyan-400 leading-[1.65] whitespace-pre">{responseHeaders}</pre>
+							<pre class="block w-full min-w-max p-6 text-left text-[14px] font-mono text-cyan-400 leading-[1.65] whitespace-pre">{resp.headers}</pre>
 						</ScrollArea>
 					</div>
 				</TabsContent>
