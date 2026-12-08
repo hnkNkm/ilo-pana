@@ -12,6 +12,8 @@
 	} from '$lib/components/ui/dialog';
 	import KeyValueTable from '$lib/components/KeyValueTable.svelte';
 	import { extractErrorMessage } from '$lib/format';
+	import { notify } from '$lib/notify';
+	import { confirm } from '$lib/state/confirm.svelte';
 	import { ensureRowIds, type KeyValueRow } from '$lib/rows';
 	import { deleteEnvironment, getEnvironment, saveEnvironment } from '$lib/app-client';
 	import { app } from '$lib/state/app.svelte';
@@ -19,12 +21,8 @@
 
 	let envName = $state('');
 	let envVars = $state<KeyValueRow[]>([]);
-	let envError = $state('');
-	let envMessage = $state('');
 
 	async function load(name: string) {
-		envError = '';
-		envMessage = '';
 		if (!name) {
 			envName = '';
 			envVars = [];
@@ -35,7 +33,7 @@
 			envName = env.name;
 			envVars = env.variables ? ensureRowIds(Object.entries(env.variables).map(([key, value]) => ({ key, value }))) : [];
 		} catch (e) {
-			envError = extractErrorMessage(e);
+			notify.error(extractErrorMessage(e));
 		}
 	}
 
@@ -44,11 +42,9 @@
 	});
 
 	async function save() {
-		envError = '';
-		envMessage = '';
 		const name = envName.trim();
 		if (!name) {
-			envError = 'Enter an environment name.';
+			notify.error('Enter an environment name.');
 			return;
 		}
 		const vars: Record<string, string> = {};
@@ -57,23 +53,29 @@
 		}
 		try {
 			await saveEnvironment(name, vars);
-			envMessage = `Saved environment "${name}".`;
+			notify.success(`Saved environment "${name}".`);
 			void app.refreshEnvironments();
 		} catch (e) {
-			envError = extractErrorMessage(e);
+			notify.error(extractErrorMessage(e));
 		}
 	}
 
 	async function remove() {
-		envError = '';
-		envMessage = '';
 		const name = envName.trim();
+		const confirmed = await confirm.ask({
+			title: 'Delete environment?',
+			description: `"${name}" and its variables will be removed. This cannot be undone.`,
+			confirmLabel: 'Delete environment',
+			destructive: true,
+		});
+		if (!confirmed) return;
 		try {
 			await deleteEnvironment(name);
+			notify.success(`Deleted environment "${name}".`);
 			void app.refreshEnvironments();
 			ui.environmentDialogOpen = false;
 		} catch (e) {
-			envError = extractErrorMessage(e);
+			notify.error(extractErrorMessage(e));
 		}
 	}
 </script>
@@ -98,12 +100,6 @@
 				compact
 				mono
 			/>
-			{#if envError}
-				<p class="text-xs text-destructive">{envError}</p>
-			{/if}
-			{#if envMessage}
-				<p class="text-xs text-success">{envMessage}</p>
-			{/if}
 		</div>
 		<DialogFooter>
 			{#if ui.environmentEditTarget}

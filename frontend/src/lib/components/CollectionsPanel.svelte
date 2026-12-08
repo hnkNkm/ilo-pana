@@ -7,12 +7,6 @@
 </script>
 
 <div class="space-y-2">
-	{#if app.collectionError}
-		<p class="text-xs text-destructive">{app.collectionError}</p>
-	{/if}
-	{#if app.collectionMessage}
-		<p class="text-xs text-success">{app.collectionMessage}</p>
-	{/if}
 	{#each app.collections as c (c.name)}
 		<div class="rounded-md border">
 			<div class="flex items-center justify-between gap-1 border-b bg-muted/50 py-1 pl-2 pr-1">

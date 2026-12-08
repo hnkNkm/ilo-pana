@@ -15,6 +15,40 @@ describe('RequestState defaults', () => {
 	});
 });
 
+describe('dirty tracking and working draft', () => {
+	it('starts empty and clean; edits make it dirty; markClean resets', () => {
+		const r = new RequestState();
+		expect(r.url).toBe('');
+		expect(r.isDirty).toBe(false);
+		r.setUrl('https://e.com');
+		expect(r.isDirty).toBe(true);
+		r.markClean();
+		expect(r.isDirty).toBe(false);
+		r.body = 'x';
+		expect(r.isDirty).toBe(true);
+		r.body = '';
+		expect(r.isDirty).toBe(false);
+	});
+
+	it('applying a draft then marking clean ignores normalisation differences', () => {
+		const r = new RequestState();
+		r.apply(draft({ headers: [{ key: '', value: 'blank row' }] }));
+		r.markClean();
+		expect(r.isDirty).toBe(false);
+	});
+
+	it('restores unsaved work as dirty and saved work as clean', () => {
+		const a = new RequestState();
+		a.restoreWorking({ draft: draft({ url: 'https://e.com/wip' }), dirty: true });
+		expect(a.url).toBe('https://e.com/wip');
+		expect(a.isDirty).toBe(true);
+
+		const b = new RequestState();
+		b.restoreWorking({ draft: draft({ url: 'https://e.com/saved' }), dirty: false });
+		expect(b.isDirty).toBe(false);
+	});
+});
+
 describe('snapshot / apply', () => {
 	it('round-trips the persistent editor state', () => {
 		const a = new RequestState();

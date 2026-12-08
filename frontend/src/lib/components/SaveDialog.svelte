@@ -17,8 +17,7 @@
 	let requestName = $state('');
 
 	async function save() {
-		await app.saveCurrentRequest(collectionName, requestName);
-		if (!app.collectionError) ui.saveDialogOpen = false;
+		if (await app.saveCurrentRequest(collectionName, requestName)) ui.saveDialogOpen = false;
 	}
 </script>
 
@@ -43,9 +42,6 @@
 				<Label for="request-name-input" class="text-sm">Request name</Label>
 				<Input id="request-name-input" type="text" placeholder="e.g. get-pikachu" bind:value={requestName} class="font-mono" />
 			</div>
-			{#if app.collectionError}
-				<p class="text-xs text-destructive">{app.collectionError}</p>
-			{/if}
 			<DialogFooter>
 				<Button type="button" variant="outline" onclick={() => (ui.saveDialogOpen = false)}>Cancel</Button>
 				<Button type="submit">Save</Button>

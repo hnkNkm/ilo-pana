@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyDraft } from '../request-draft';
 
+vi.mock('../notify', () => ({ notify: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
+vi.mock('./confirm.svelte', () => ({ confirm: { ask: vi.fn() } }));
+
 vi.mock('../app-client', () => ({
 	sendRequest: vi.fn(),
 	evaluateAssertions: vi.fn(),
@@ -20,10 +23,13 @@ vi.mock('../app-client', () => ({
 }));
 
 import * as client from '../app-client';
+import { notify } from '../notify';
+import { confirm } from './confirm.svelte';
 import { AppState } from './app.svelte';
 import { RequestState } from './request.svelte';
 
 const sendRequest = vi.mocked(client.sendRequest);
+const ask = vi.mocked(confirm.ask);
 
 function response(statusCode = 200, body = '{}') {
 	return { statusCode, elapsedMs: 7, body, headers: { A: 'b' } } as unknown as Awaited<ReturnType<typeof client.sendRequest>>;
@@ -34,7 +40,10 @@ let app: AppState;
 
 beforeEach(() => {
 	vi.resetAllMocks();
+	ask.mockResolvedValue(true);
 	req = new RequestState();
+	req.url = 'https://e.com/start';
+	req.markClean();
 	app = new AppState(req);
 });
 
@@ -100,11 +109,137 @@ describe('AppState.send', () => {
 	});
 });
 
+function collection(name: string, ...requests: string[]) {
+	return { name, requests: requests.map((r) => ({ name: r, method: 'GET', url: 'u' })) } as unknown as client.Collection;
+}
+
+describe('draft protection', () => {
+	it('asks before replacing an edited request and keeps it when declined', async () => {
+		req.url = 'https://e.com/mine';
+		ask.mockResolvedValueOnce(false);
+		await app.restoreHistory({ ...emptyDraft(), url: 'https://e.com/other', timestamp: 1 });
+		expect(ask).toHaveBeenCalledTimes(1);
+		expect(req.url).toBe('https://e.com/mine');
+
+		await app.restoreHistory({ ...emptyDraft(), url: 'https://e.com/other', timestamp: 1 });
+		expect(req.url).toBe('https://e.com/other');
+		expect(req.isDirty).toBe(false);
+	});
+
+	it('does not ask while the editor is clean, and a sent request counts as safe', async () => {
+		await app.restoreHistory({ ...emptyDraft(), url: 'https://e.com/a', timestamp: 1 });
+		expect(ask).not.toHaveBeenCalled();
+
+		req.url = 'https://e.com/typed';
+		expect(req.isDirty).toBe(true);
+		sendRequest.mockResolvedValueOnce(response());
+		await app.send();
+		expect(req.isDirty).toBe(false);
+		await app.restoreHistory({ ...emptyDraft(), url: 'https://e.com/b', timestamp: 2 });
+		expect(ask).not.toHaveBeenCalled();
+	});
+
+	it('edits made while a request is in flight stay unsaved', async () => {
+		req.url = 'https://e.com/sent';
+		let release!: () => void;
+		sendRequest.mockImplementation(() => new Promise((res) => (release = () => res(response()))));
+		const sending = app.send();
+		req.url = 'https://e.com/edited-meanwhile';
+		release();
+		await sending;
+		expect(req.isDirty).toBe(true);
+	});
+
+	it('importing a cURL command into a dirty editor asks first', async () => {
+		vi.mocked(client.importCurl).mockResolvedValue({ method: 'POST', url: 'https://e.com/c', headers: {}, body: '' } as unknown as client.CurlRequest);
+		Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { readText: async () => 'curl x', writeText: vi.fn() } }, configurable: true });
+		req.url = 'https://e.com/mine';
+		ask.mockResolvedValueOnce(false);
+		await app.importCurlFromClipboard();
+		expect(req.url).toBe('https://e.com/mine');
+		await app.importCurlFromClipboard();
+		expect(req.url).toBe('https://e.com/c');
+	});
+});
+
+describe('destructive actions', () => {
+	it('clearing history needs confirmation', async () => {
+		sendRequest.mockResolvedValueOnce(response());
+		req.url = 'https://e.com';
+		await app.send();
+		ask.mockResolvedValueOnce(false);
+		await app.clearHistory();
+		expect(app.history).toHaveLength(1);
+		await app.clearHistory();
+		expect(app.history).toHaveLength(0);
+	});
+
+	it('deleting a collection or request is skipped when declined', async () => {
+		const c = collection('pokemon', 'a', 'b');
+		ask.mockResolvedValue(false);
+		expect(await app.removeCollection(c)).toBe(false);
+		expect(await app.removeSavedRequest(c, c.requests[0])).toBe(false);
+		expect(client.deleteCollection).not.toHaveBeenCalled();
+		expect(client.deleteRequest).not.toHaveBeenCalled();
+
+		ask.mockResolvedValue(true);
+		vi.mocked(client.listCollections).mockResolvedValue([]);
+		expect(await app.removeCollection(c)).toBe(true);
+		expect(client.deleteCollection).toHaveBeenCalledWith('pokemon');
+		expect(notify.success).toHaveBeenCalled();
+	});
+
+	it('saving over an existing request asks; a new name does not', async () => {
+		app.collections = [collection('pokemon', 'get-pikachu')];
+		req.url = 'https://e.com';
+		ask.mockResolvedValueOnce(false);
+		expect(await app.saveCurrentRequest('pokemon', 'get-pikachu')).toBe(false);
+		expect(client.saveRequest).not.toHaveBeenCalled();
+
+		expect(await app.saveCurrentRequest('pokemon', 'get-pikachu')).toBe(true);
+		expect(client.saveRequest).toHaveBeenCalledTimes(1);
+
+		ask.mockClear();
+		expect(await app.saveCurrentRequest('pokemon', 'brand-new')).toBe(true);
+		expect(ask).not.toHaveBeenCalled();
+		expect(req.isDirty).toBe(false);
+	});
+
+	it('importing a collection over an existing name asks; failures become toasts', async () => {
+		app.collections = [collection('pokemon')];
+		Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { readText: async () => '{"name":"pokemon","requests":[]}', writeText: vi.fn() } }, configurable: true });
+		ask.mockResolvedValueOnce(false);
+		expect(await app.importCollectionFromClipboard()).toBe(false);
+		expect(client.importCollection).not.toHaveBeenCalled();
+
+		vi.mocked(client.importCollection).mockRejectedValueOnce(new Error('bad json'));
+		expect(await app.importCollectionFromClipboard()).toBe(false);
+		expect(notify.error).toHaveBeenCalledWith('bad json');
+	});
+
+	it('copy-as-cURL reports success and failure as toasts without touching the response', async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { readText: async () => '', writeText } }, configurable: true });
+		vi.mocked(client.generateCurl).mockResolvedValueOnce('curl x');
+		sendRequest.mockResolvedValueOnce(response());
+		req.url = 'https://e.com';
+		await app.send();
+		await app.copyAsCurl();
+		expect(writeText).toHaveBeenCalledWith('curl x');
+		expect(notify.success).toHaveBeenCalled();
+
+		vi.mocked(client.generateCurl).mockRejectedValueOnce(new Error('nope'));
+		await app.copyAsCurl();
+		expect(notify.error).toHaveBeenCalledWith('nope');
+		expect(app.lastResult.kind).toBe('response');
+	});
+});
+
 describe('AppState restore', () => {
 	it('restoring history applies the draft and clears the result', async () => {
 		sendRequest.mockResolvedValueOnce(response());
 		await app.send();
-		app.restoreHistory({ ...emptyDraft(), url: 'https://e.com/old', timestamp: 1 });
+		await app.restoreHistory({ ...emptyDraft(), url: 'https://e.com/old', timestamp: 1 });
 		expect(req.url).toBe('https://e.com/old');
 		expect(app.lastResult.kind).toBe('none');
 	});

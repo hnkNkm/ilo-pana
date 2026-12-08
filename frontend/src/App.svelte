@@ -5,9 +5,26 @@
 	import TopBar from '$lib/components/TopBar.svelte';
 	import Sidebar from '$lib/components/Sidebar.svelte';
 	import SaveDialog from '$lib/components/SaveDialog.svelte';
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import { Toaster } from '$lib/components/ui/sonner';
 	import EnvironmentDialog from '$lib/components/EnvironmentDialog.svelte';
+	import { debounce } from '$lib/debounce';
+	import { loadWorkingDraft, saveWorkingDraft } from '$lib/working-draft';
 	import { app } from '$lib/state/app.svelte';
+	import { request } from '$lib/state/request.svelte';
 	import { ui } from '$lib/state/ui.svelte';
+
+	// Restore the previous session's working draft before the first render.
+	const previous = loadWorkingDraft(localStorage);
+	if (previous) request.restoreWorking(previous);
+
+	// Persist the working draft (debounced) so unsent edits survive a restart.
+	const persistDraft = debounce(() => saveWorkingDraft(localStorage, request.snapshot(), request.isDirty), 500);
+	$effect(() => {
+		request.snapshot();
+		request.isDirty;
+		persistDraft();
+	});
 
 	function handleKeydown(e: KeyboardEvent) {
 		if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -19,11 +36,14 @@
 	onMount(() => {
 		const stopTheme = ui.init();
 		window.addEventListener('keydown', handleKeydown);
+		window.addEventListener('pagehide', persistDraft.flush);
 		void app.refreshCollections();
 		void app.refreshEnvironments();
 		return () => {
 			stopTheme();
 			window.removeEventListener('keydown', handleKeydown);
+			window.removeEventListener('pagehide', persistDraft.flush);
+			persistDraft.flush();
 		};
 	});
 </script>
@@ -47,3 +67,5 @@
 
 <SaveDialog />
 <EnvironmentDialog />
+<ConfirmDialog />
+<Toaster position="bottom-right" />

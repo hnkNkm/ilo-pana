@@ -19,6 +19,7 @@ import {
 } from '../request-rules';
 import { ensureRowIds, newKeyValueRow, newRowId, type KeyValueRow, type ParamRow } from '../rows';
 import { buildUrlFromParams, mergeParamsFromUrl, parseQueryParams } from '../url-utils';
+import { draftIsDirty, draftKey, type WorkingDraft } from '../working-draft';
 
 export interface FormFieldRow {
 	id: string;
@@ -42,7 +43,7 @@ export interface AssertionRuleRow {
 
 export class RequestState {
 	method = $state('GET');
-	url = $state('https://pokeapi.co/api/v2/pokemon/pikachu');
+	url = $state('');
 	body = $state('');
 	bodyFormat = $state<DraftBodyFormat>('raw');
 	formFields = $state<FormFieldRow[]>([]);
@@ -89,6 +90,14 @@ export class RequestState {
 			token: this.authToken,
 		})
 	);
+	/** Key of the last loaded/saved draft; null = restored unsaved work with no known clean state. */
+	baseline = $state<string | null>(null);
+	/** True when the editor differs from the last loaded/saved/sent draft. */
+	isDirty = $derived(draftIsDirty(this.baseline, this.snapshot()));
+
+	constructor() {
+		this.markClean();
+	}
 
 	// ---- URL and query parameters ------------------------------------------
 
@@ -211,6 +220,20 @@ export class RequestState {
 			expected: a.expected,
 		}));
 		this.assertionError = '';
+	}
+
+	// ---- Dirty tracking ------------------------------------------------------
+
+	/** Treats `draft` (default: the current editor content) as the saved/loaded state. */
+	markClean(draft: RequestDraft = this.snapshot()) {
+		this.baseline = draftKey(draft);
+	}
+
+	/** Restores the working draft stored by a previous run; unsaved work stays flagged as unsaved. */
+	restoreWorking(working: WorkingDraft) {
+		this.apply(working.draft);
+		if (working.dirty) this.baseline = null;
+		else this.markClean();
 	}
 
 	// ---- Sending -------------------------------------------------------------

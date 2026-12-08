@@ -32,8 +32,11 @@ import {
 	importOpenApiDocument,
 	saveDraftToCollection,
 } from '../importers';
+import { collectionNameFromJson, wouldOverwriteRequest, wouldReplaceCollection } from '../collection-rules';
+import { notify } from '../notify';
 import { fromSavedRequest, type RequestDraft } from '../request-draft';
 import { applyError, NO_RESULT, responseResult, type LastResult } from '../response-state';
+import { confirm } from './confirm.svelte';
 import { request, type RequestState } from './request.svelte';
 
 const storage = typeof localStorage === 'undefined' ? null : localStorage;
@@ -45,8 +48,6 @@ export class AppState {
 	historyUrls = $derived([...new Set(this.history.map((h) => h.url))]);
 	environments = $state<string[]>([]);
 	collections = $state<Collection[]>([]);
-	collectionError = $state('');
-	collectionMessage = $state('');
 
 	private readonly req: RequestState;
 
@@ -99,18 +100,38 @@ export class AppState {
 			this.isLoading = false;
 		}
 		this.recordHistory(draft, outcome);
+		// The request is now in history, so edits made before Send are not at risk.
+		req.markClean(draft);
 	}
 
 	async copyAsCurl() {
 		const req = this.req;
-		this.setError('');
 		try {
 			const cmd = await generateCurl(req.method, req.url, req.requestHeaders, req.sentPayload.body);
 			await navigator.clipboard.writeText(cmd);
-			this.setError('');
+			notify.success('cURL command copied to clipboard');
 		} catch (e) {
-			this.setError(extractErrorMessage(e));
+			notify.error(extractErrorMessage(e));
 		}
+	}
+
+	// ---- Loading requests into the editor -----------------------------------
+
+	/** True when loading another request may proceed (editor is clean or the user accepts losing edits). */
+	private async confirmDiscard(): Promise<boolean> {
+		if (!this.req.isDirty) return true;
+		return confirm.ask({
+			title: 'Discard unsaved changes?',
+			description: 'The request in the editor has edits that were not sent or saved. Loading another request replaces them.',
+			confirmLabel: 'Discard changes',
+			destructive: true,
+		});
+	}
+
+	private load(draft: RequestDraft) {
+		this.req.apply(draft);
+		this.req.markClean();
+		this.lastResult = NO_RESULT;
 	}
 
 	// ---- History -------------------------------------------------------------
@@ -121,12 +142,19 @@ export class AppState {
 		saveHistory(this.history, storage);
 	}
 
-	restoreHistory(entry: HistoryEntry) {
-		this.req.apply(entry);
-		this.lastResult = NO_RESULT;
+	async restoreHistory(entry: HistoryEntry) {
+		if (!(await this.confirmDiscard())) return;
+		this.load(entry);
 	}
 
-	clearHistory() {
+	async clearHistory() {
+		const confirmed = await confirm.ask({
+			title: 'Clear history?',
+			description: 'All recorded requests are removed. This cannot be undone.',
+			confirmLabel: 'Clear history',
+			destructive: true,
+		});
+		if (!confirmed) return;
 		this.history = [];
 		clearHistory(storage);
 	}
@@ -147,11 +175,6 @@ export class AppState {
 
 	// ---- Collections ---------------------------------------------------------
 
-	setCollectionStatus(error: string, message: string) {
-		this.collectionError = error;
-		this.collectionMessage = message;
-	}
-
 	async refreshCollections() {
 		try {
 			const names = await listCollections();
@@ -165,43 +188,73 @@ export class AppState {
 			}
 			this.collections = loaded;
 		} catch (e) {
-			this.collectionError = extractErrorMessage(e);
+			notify.error(extractErrorMessage(e));
 		}
 	}
 
-	/** Runs a collection action, reporting its message or error; `refresh` reloads the collection list on success. */
-	private async runCollectionAction(action: () => Promise<string | void>, refresh = false) {
-		this.setCollectionStatus('', '');
+	/**
+	 * Runs a collection action and reports the outcome as a toast. The action
+	 * returns its success message, or `false` when the user cancelled.
+	 * `refresh` reloads the collection list after success. Resolves true on success.
+	 */
+	private async runCollectionAction(action: () => Promise<string | void | false>, refresh = false): Promise<boolean> {
 		try {
-			const message = await action();
-			if (message) this.setCollectionStatus('', message);
+			const result = await action();
+			if (result === false) return false;
+			if (result) notify.success(result);
 			if (refresh) void this.refreshCollections();
+			return true;
 		} catch (e) {
-			this.setCollectionStatus(extractErrorMessage(e), '');
+			notify.error(extractErrorMessage(e));
+			return false;
 		}
 	}
 
-	loadSavedRequest(req: SavedRequest) {
-		this.req.apply(fromSavedRequest(req));
-		this.lastResult = NO_RESULT;
-		this.setCollectionStatus('', '');
+	async loadSavedRequest(req: SavedRequest) {
+		if (!(await this.confirmDiscard())) return;
+		this.load(fromSavedRequest(req));
 	}
 
-	saveCurrentRequest(collectionName: string, requestName: string) {
-		return this.runCollectionAction(
-			() => saveDraftToCollection(collectionName, requestName, this.req.snapshot()),
-			true
-		);
+	saveCurrentRequest(collectionName: string, requestName: string): Promise<boolean> {
+		return this.runCollectionAction(async () => {
+			if (wouldOverwriteRequest(this.collections, collectionName, requestName)) {
+				const overwrite = await confirm.ask({
+					title: 'Overwrite saved request?',
+					description: `"${collectionName.trim()}" already has a request named "${requestName.trim()}". Saving replaces it.`,
+					confirmLabel: 'Overwrite',
+					destructive: true,
+				});
+				if (!overwrite) return false;
+			}
+			const draft = this.req.snapshot();
+			const message = await saveDraftToCollection(collectionName, requestName, draft);
+			this.req.markClean(draft);
+			return message;
+		}, true);
 	}
 
 	importCollectionFromClipboard() {
-		return this.runCollectionAction(async () => importCollectionJson(await navigator.clipboard.readText()), true);
+		return this.runCollectionAction(async () => {
+			const json = await navigator.clipboard.readText();
+			const name = collectionNameFromJson(json);
+			if (wouldReplaceCollection(this.collections, name)) {
+				const replace = await confirm.ask({
+					title: 'Replace existing collection?',
+					description: `A collection named "${name}" already exists. Importing replaces it and all of its requests.`,
+					confirmLabel: 'Replace',
+					destructive: true,
+				});
+				if (!replace) return false;
+			}
+			return importCollectionJson(json);
+		}, true);
 	}
 
 	importCurlFromClipboard() {
 		return this.runCollectionAction(async () => {
 			const { draft, message } = await importCurlCommand(await navigator.clipboard.readText());
-			this.req.apply(draft);
+			if (!(await this.confirmDiscard())) return false;
+			this.load(draft);
 			return message;
 		});
 	}
@@ -212,6 +265,13 @@ export class AppState {
 
 	removeSavedRequest(c: Collection, req: SavedRequest) {
 		return this.runCollectionAction(async () => {
+			const confirmed = await confirm.ask({
+				title: 'Delete saved request?',
+				description: `"${req.name}" will be removed from "${c.name}". This cannot be undone.`,
+				confirmLabel: 'Delete',
+				destructive: true,
+			});
+			if (!confirmed) return false;
 			await deleteRequest(c.name, req.name);
 			if (c.requests.length === 1) {
 				await this.refreshCollections();
@@ -220,13 +280,22 @@ export class AppState {
 				const idx = this.collections.findIndex((s) => s.name === c.name);
 				if (idx >= 0) this.collections[idx] = fresh;
 			}
+			return `Deleted "${req.name}".`;
 		});
 	}
 
 	removeCollection(c: Collection) {
 		return this.runCollectionAction(async () => {
+			const confirmed = await confirm.ask({
+				title: 'Delete collection?',
+				description: `"${c.name}" and its ${c.requests.length} saved request${c.requests.length === 1 ? '' : 's'} will be removed. This cannot be undone.`,
+				confirmLabel: 'Delete collection',
+				destructive: true,
+			});
+			if (!confirmed) return false;
 			await deleteCollection(c.name);
 			await this.refreshCollections();
+			return `Deleted collection "${c.name}".`;
 		});
 	}
 

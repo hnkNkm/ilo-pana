@@ -5,7 +5,8 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
 	import JsonTree from '$lib/components/JsonTree.svelte';
-	import { formatBytes, formatJson, getStatusColor, utf8ByteLength } from '$lib/format';
+	import { extractErrorMessage, formatBytes, formatJson, getStatusColor, utf8ByteLength } from '$lib/format';
+	import { notify } from '$lib/notify';
 	import { displayBody, downloadInfo, type LastResult } from '$lib/response-state';
 	import type { AssertionResult } from '$lib/app-client';
 
@@ -28,8 +29,13 @@
 	const responseIsJson = $derived(parsedResponse !== null);
 	const assertionPassedCount = $derived(assertionResults.filter((r: AssertionResult) => r.passed).length);
 
-	function copyResponse() {
-		navigator.clipboard.writeText(response);
+	async function copyResponse() {
+		try {
+			await navigator.clipboard.writeText(response);
+			notify.success('Response body copied to clipboard');
+		} catch (e) {
+			notify.error(extractErrorMessage(e));
+		}
 	}
 
 	function downloadResponse() {
