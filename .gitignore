@@ -24,6 +24,7 @@ go.work.sum
 /bin/
 /dist/
 /tmp/
+/gui-dist/
 
 # Wails build output (build/ assets like icons are tracked)
 /build/bin/
