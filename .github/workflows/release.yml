@@ -34,7 +34,9 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: stable
+          # Wails v2.12 embeds x/tools v0.30, which cannot read Go 1.27 export
+          # data; keep the GUI build on Go 1.26 until Wails upgrades x/tools.
+          go-version: '1.26.x'
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
