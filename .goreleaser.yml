@@ -62,6 +62,8 @@ changelog:
 
 release:
   name_template: "v{{.Version}}"
+  extra_files:
+    - glob: ./gui-dist/*
   header: |
     ## ilo-pana v{{.Version}}
     
