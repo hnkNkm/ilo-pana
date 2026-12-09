@@ -28,9 +28,29 @@ sudo mv ilo-pana /usr/local/bin/
 ilo-pana --version
 ```
 
+### Desktop GUI from GitHub Releases
+
+Prebuilt desktop bundles are published on the same [releases page](https://github.com/hnkNkm/ilo-pana/releases/latest). They are named `ilo-pana-gui_<version>_<os>_<arch>`:
+
+| OS | Asset | What to do |
+|---|---|---|
+| macOS | `ilo-pana-gui_<version>_macOS_universal.zip` | Unzip and move `ilo-pana.app` to `/Applications`. The bundle is universal (Apple Silicon and Intel). |
+| Windows | `ilo-pana-gui_<version>_windows_x86_64.zip` | Extract `ilo-pana.exe` and run it. It needs the WebView2 Runtime, normally already present with Edge on Windows 10 and 11. |
+| Linux | `ilo-pana-gui_<version>_linux_x86_64.tar.gz` | Extract `ilo-pana` (it is at the root of the archive) and run it. It needs the GTK 3 and WebKitGTK 4.1 runtime libraries: on Debian/Ubuntu, `libgtk-3-0` (or `libgtk-3-0t64`) and `libwebkit2gtk-4.1-0`. |
+
+The GUI bundles are currently built for macOS universal, Windows x86_64 and Linux x86_64 only; on other platforms, build from source.
+
+The macOS app is ad-hoc signed and not notarized, so Gatekeeper warns on first launch. Right-click the app and choose **Open**, or clear the quarantine flag:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/ilo-pana.app
+```
+
+`checksums.txt` covers the CLI archives only; the GUI assets are published separately under the `ilo-pana-gui_` prefix.
+
 ### Build from source
 
-`go install` is not available: the Go module is called `ilo-pana`, not a repository URL. Clone and build instead.
+`go install` is not available: the Go module is called `ilo-pana`, not a repository URL. Clone and build instead. This is for development or for a platform without a prebuilt bundle.
 
 Requirements: Go 1.26 or later (see `go.mod`). The desktop GUI additionally needs Node 22, pnpm and the [Wails](https://wails.io) CLI. `nix develop` provides all of them (see `flake.nix`).
 
@@ -247,7 +267,7 @@ A plain HTTP 4xx/5xx response is not an error unless you pass `--fail`.
 
 ## Desktop GUI
 
-The GUI (built with `wails build`, see above) covers the day-to-day workflow on top of the same core.
+The GUI ships as prebuilt bundles in the GitHub releases (see [Install](#install)); it can still be built from source with `wails build`. It covers the day-to-day workflow on top of the same core.
 
 **Requests**
 - **Tabs**: open several requests side by side. Each tab keeps its own editor, response and request in flight, so you can send in one tab and keep working in another. Open tabs, including unsent edits, come back after a restart.
